@@ -112,6 +112,10 @@ Anki's own `.apkg` importer handles cases the protocol above must match:
 
 Lexcalli also treats the archive as untrusted input, and this part is built: it rejects unsafe entry names, caps the archive, entry count, per-entry and total unpacked sizes (counting bytes actually written), and decompresses zstd as a stream with a bounded window (import `UnpackedPackage`). ZIP reading sits behind the internal `ArchiveReader` protocol, implemented with [ZIPFoundation](https://github.com/weichsel/ZIPFoundation) 0.9.20 (MIT); `collection.anki21b` is decoded with libzstd from [zstd](https://github.com/facebook/zstd) 1.5.7 (used under its BSD-3-Clause option). Both are pinned to exact versions in the `LexcalliKit` package manifest and used by `LexcalliImport` only.
 
+### Archiving
+
+Archiving is a flag on the deck (`is_archived`, added in migration `v3-deck-archive`), not a deletion: no tombstone, and its notes, cards, and events are untouched. Saving a deck keeps its flag, so the deck record never writes it; import saves the deck and clears the flag in one write (`saveImported`). Screens filter archived decks out of one shared summary stream.
+
 ### Deletion (planned)
 
 Deleted content leaves a tombstone, which Anki calls a `grave`, so export and future sync can propagate the deletion. The projector skips events of deleted cards. Whether those events are kept is decided with export, following Anki's rule.

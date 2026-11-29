@@ -34,6 +34,53 @@ import Testing
     }
 
     @Test(arguments: StoreKind.allCases)
+    func archiveStateSurvivesSavesAndCanBeUndone(_ kind: StoreKind) async throws {
+        let store = try kind.make()
+        try await store.save(deck, at: now)
+        var summaries = store.deckSummaries().makeAsyncIterator()
+        #expect(try await summaries.next()?.map(\.isArchived) == [false])
+
+        try await store.setArchived(true, deck: deck.id)
+        #expect(try await summaries.next() == [DeckSummary(deck, isArchived: true)])
+
+        // A plain save keeps the deck archived; only an import brings it back.
+        var renamed = deck
+        renamed.name = "Deutsch"
+        try await store.save(renamed, at: now)
+        #expect(try await summaries.next()?.map { [$0.name: $0.isArchived] } == [["Deutsch": true]])
+
+        try await store.setArchived(false, deck: deck.id)
+        #expect(try await summaries.next()?.map(\.isArchived) == [false])
+        #expect(try await store.openSession(UUID(), deck: deck.id, at: now).queue.count == 2)
+    }
+
+    @Test(arguments: StoreKind.allCases)
+    func importingAnArchivedDeckBringsItBackInOneChange(_ kind: StoreKind) async throws {
+        let store = try kind.make()
+        try await store.saveImported(deck, at: now)
+        var summaries = store.deckSummaries().makeAsyncIterator()
+        #expect(try await summaries.next() == [DeckSummary(deck)])
+
+        try await store.setArchived(true, deck: deck.id)
+        #expect(try await summaries.next()?.map(\.isArchived) == [true])
+
+        var renamed = deck
+        renamed.name = "Deutsch"
+        try await store.saveImported(renamed, at: now)
+        // The next change already has both the new name and the deck unarchived.
+        #expect(try await summaries.next()?.map { [$0.name: $0.isArchived] } == [["Deutsch": false]])
+    }
+
+    @Test(arguments: StoreKind.allCases)
+    func archivingAnUnknownDeckThrows(_ kind: StoreKind) async throws {
+        let store = try kind.make()
+        let missing = UUID()
+        await #expect(throws: ReviewStoreError.unknownDeck(missing)) {
+            try await store.setArchived(true, deck: missing)
+        }
+    }
+
+    @Test(arguments: StoreKind.allCases)
     func summaryCountsCardsStudiedInEndedSessions(_ kind: StoreKind) async throws {
         let store = try kind.make()
         try await store.save(deck, at: now)

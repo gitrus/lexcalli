@@ -60,9 +60,9 @@ struct CardSettingsView: View {
         }
     }
 
-    /// The languages cards speak: each deck's term language, once.
+    /// The languages cards speak: each shown deck's term language, once.
     private var termLanguages: [Locale.Language] {
-        let languages = Set((decks.value ?? []).map(\.termLanguage))
+        let languages = Set((decks.value ?? []).filter { !$0.isArchived }.map(\.termLanguage))
         return languages.sorted { Locale.current.name(of: $0) < Locale.current.name(of: $1) }
     }
 }

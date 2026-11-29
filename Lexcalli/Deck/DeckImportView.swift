@@ -135,7 +135,7 @@ struct DeckImportView: View {
         isSaving = true
         saveFailure = nil
         do {
-            try await library.decks.save(deck, at: .now)
+            try await library.decks.saveImported(deck, at: .now)
             dismiss()
         } catch {
             saveFailure = String(localized: "Couldn't save the deck: \(error.localizedDescription)")

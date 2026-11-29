@@ -15,11 +15,11 @@ What the learner sees of their library at first launch, after an app update, and
 
 Built so far (text only):
 
-- **Import Deck** on the Decks screen, or in its empty state, opens Files and accepts the deck formats the app is built with, today `.apkg` packages.
+- **Add Deck** (**+**) on the Decks screen, or **Import Deck** in its empty state, opens Files and accepts the deck formats the app is built with, today `.apkg` packages.
 - The deck is read off the main thread. A sheet shows its name, the word count, and the word and meaning languages guessed from the text; the learner can change all three before importing. Cancel stops reading.
 - The first field becomes the word and the second the meaning, with HTML and `[sound:]` tags removed. Notes missing either are left out, and the sheet says how many.
 - Images, audio, and review history aren't imported yet; cards start as new.
-- Importing the same deck again updates it in place: notes are matched by their Anki `guid`, and existing cards keep their scheduling. Notes removed from the file stay in the deck.
+- Importing the same deck again updates it in place: notes are matched by their Anki `guid`, and existing cards keep their scheduling. Notes removed from the file stay in the deck. An archived deck comes back from the archive.
 
 Planned:
 
@@ -30,6 +30,12 @@ Planned:
 - When it finishes, an import report lists notes as new, updated, duplicate, or conflicting, like Anki's.
 
 The recovery protocol and matching rules behind these steps are in [import](data_management.md#import).
+
+## Archiving a deck
+
+- Swiping a deck on the Decks screen, or its context menu, offers **Archive**. The deck leaves the Decks and Practice screens, and its voice leaves Cards settings.
+- Nothing is deleted: notes, cards, scheduling, and review history stay as they are, and the deck can still be opened.
+- **Archived**, at the bottom of the Decks screen while any deck is archived, lists those decks; **Unarchive** there brings one back as it was.
 
 ## Exporting (planned)
 

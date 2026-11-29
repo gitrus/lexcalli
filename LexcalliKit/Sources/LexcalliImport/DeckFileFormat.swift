@@ -1,7 +1,6 @@
 import Foundation
 import LexcalliCore
 
-
 public protocol DeckFileFormat: Sendable {
     /// Lowercased filename extensions without the dot
     var filenameExtensions: [String] { get }
