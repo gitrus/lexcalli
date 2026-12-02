@@ -266,7 +266,8 @@ final class MixedExerciseUITests: XCTestCase {
         XCTAssertEqual(audio.label, onQuestion ? "Listen to question: Haus" : "Listen to correct answer: Haus")
         screenshot("Pick-one audio geometry: \(identifier)", app)
         let geometry = "container \(container.frame), audio \(audio.frame), question \(app.staticTexts["Haus"].frame)"
-        XCTAssertTrue(container.frame.contains(audio.frame), geometry)
+        // The speaker sets the row height, so both frames match up to accessibility float rounding.
+        XCTAssertTrue(container.frame.insetBy(dx: -0.5, dy: -0.5).contains(audio.frame), geometry)
         XCTAssertGreaterThan(audio.frame.midX, container.frame.midX, geometry)
         XCTAssertGreaterThanOrEqual(audio.frame.width, 44)
         XCTAssertGreaterThanOrEqual(audio.frame.height, 44)
@@ -379,6 +380,8 @@ final class MixedExerciseUITests: XCTestCase {
             let row = app.descendants(matching: .any)["match.result.\(id)"].firstMatch
             reveal(row, in: app)
             let audio = row.buttons.firstMatch
+            // A tall row at accessibility size can be hittable while its speaker is still under the Continue bar.
+            reveal(audio, in: app)
             screenshot("Match-pairs audio geometry: \(id)", app)
             let geometry =
                 "row \(id) \(row.frame), audio \(audio.frame), scroll \(app.scrollViews.firstMatch.frame), "
