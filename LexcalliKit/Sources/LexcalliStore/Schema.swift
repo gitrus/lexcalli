@@ -23,6 +23,11 @@ extension DatabaseMigrator {
                 table.foreignKey(["note_id", "direction"], references: "card")
             }
         }
+        migrator.registerMigration("v3-deck-archive") { db in
+            try db.alter(table: "deck") { table in
+                table.add(column: "is_archived", .boolean).notNull().defaults(to: false)
+            }
+        }
         return migrator
     }
 }

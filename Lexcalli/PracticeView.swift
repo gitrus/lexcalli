@@ -8,7 +8,7 @@ struct PracticeView: View {
     @State private var decks: Observed<[DeckSummary]> = .loading
 
     var body: some View {
-        List(decks.value ?? []) { deck in
+        List(shownDecks) { deck in
             PracticeDeckSection(deck: deck, open: open)
         }
         .listSectionSpacing(sectionSpacing)
@@ -18,11 +18,13 @@ struct PracticeView: View {
                 ProgressView()
             case .failed(let message):
                 LoadFailureView(title: "Decks Unavailable", message: message)
-            case .value(let decks) where decks.isEmpty:
+            case .value(let decks) where shownDecks.isEmpty:
                 ContentUnavailableView(
                     "Nothing to Practice",
                     systemImage: "brain.head.profile",
-                    description: Text("Words from your decks will appear here.")
+                    description: decks.isEmpty
+                        ? Text("Words from your decks will appear here.")
+                        : Text("Your decks are archived. Unarchive one in Decks to practice it.")
                 )
             case .value:
                 EmptyView()
@@ -33,8 +35,10 @@ struct PracticeView: View {
         .observe({ [decks = library.decks] in decks.deckSummaries() }, id: 0, into: $decks)
     }
 
+    private var shownDecks: [DeckSummary] { decks.value?.filter { !$0.isArchived } ?? [] }
+
     private var sectionSpacing: ListSectionSpacing {
-        let count = decks.value?.count ?? 0
+        let count = shownDecks.count
         if count >= 5 { return .custom(configuration.denseDeckSectionSpacing) }
         if count > 3 { return .custom(configuration.compactDeckSectionSpacing) }
         return .default

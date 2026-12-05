@@ -77,7 +77,8 @@ public final class DatabaseStore: DeckStore, ReviewStore {
                     noteCount: row["note_count"],
                     cardCount: row["card_count"],
                     studiedCardCount: row["studied_card_count"],
-                    hasCardReviews: row["has_card_reviews"]
+                    hasCardReviews: row["has_card_reviews"],
+                    isArchived: row["is_archived"]
                 )
             }
         }
@@ -89,6 +90,22 @@ public final class DatabaseStore: DeckStore, ReviewStore {
 
     public func save(_ deck: Deck, at date: Date) async throws {
         try await writer.write { db in try Self.save(deck, at: date, db) }
+    }
+
+    public func saveImported(_ deck: Deck, at date: Date) async throws {
+        try await writer.write { db in
+            try Self.save(deck, at: date, db)
+            try Self.setArchived(false, deck: deck.id, db)
+        }
+    }
+
+    public func setArchived(_ isArchived: Bool, deck: Deck.ID) async throws {
+        try await writer.write { db in try Self.setArchived(isArchived, deck: deck, db) }
+    }
+
+    static func setArchived(_ isArchived: Bool, deck: Deck.ID, _ db: Database) throws {
+        try db.execute(sql: "UPDATE deck SET is_archived = ? WHERE id = ?", arguments: [isArchived, deck])
+        guard db.changesCount > 0 else { throw ReviewStoreError.unknownDeck(deck) }
     }
 
     static func fetchDeck(_ id: Deck.ID, _ db: Database) throws -> Deck? {
