@@ -262,14 +262,15 @@ final class MixedExerciseUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "match.\(side)."))
     }
 
-    /// Scrolls toward the element in short held drags until it is hittable. A swipe flings to either end, and a row in
-    /// the middle of the stacked columns is off screen at both.
+    /// Scrolls toward the element in held drags until it is hittable. A swipe flings to either end, and a row in the
+    /// middle of the stacked columns is off screen at both. Each drag moves 40% of the visible height, under one screen
+    /// so nothing is skipped; enough drags cross the writing feedback at accessibility size, four screens tall.
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         let scrollView = app.scrollViews.firstMatch
         let center = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        for _ in 0..<8 where !element.isHittable {
+        for _ in 0..<16 where !element.isHittable {
             let towardBottom = element.frame.midY > scrollView.frame.midY
-            let target = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardBottom ? 0.2 : 0.8))
+            let target = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardBottom ? 0.1 : 0.9))
             center.press(forDuration: 0.05, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTAssertTrue(element.isHittable, element.debugDescription)
