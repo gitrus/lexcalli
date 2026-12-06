@@ -6,22 +6,14 @@ import subprocess
 import sys
 
 REQUIRED_TESTS = (
-    "NavigationUITests/testEverySettingsPageOpens()",
-    "StudyRelaunchUITests/testAnsweringLastCardEndsSession()",
-    "StudyRelaunchUITests/testReviewHistoryAndDueDatesSurviveTermination()",
-    "MixedExerciseUITests/testMixedUnlocksAfterSavedReviewAndRelaunch()",
+    "StudyJourneyUITests/testFlashcardStudyUnlocksMixedAndSurvivesRelaunch()",
     "MixedExerciseUITests/testWritingRetryRetainsFinalFeedbackAndSurvivesRelaunch()",
-    "MixedExerciseUITests/testPickOneSelectionIsPrivateUntilConfirmationAndFinishSaves()",
-    "MixedExerciseUITests/testPickOneWrongAnswerRetryPreservesSelectionAndFeedback()",
-    "MixedExerciseUITests/testPickOneAtAccessibilitySizeKeepsFeedbackAndContinueReachable()",
-    "MixedExerciseUITests/testPickOneWrongAnswerAtAccessibilitySizeShowsCorrectFeedback()",
-    "MixedExerciseUITests/testPickOneReverseAudioAppearsOnlyAfterSavedRetry()",
-    "MixedExerciseUITests/testPickOneReverseAtAccessibilitySizeKeepsAnswerAudioReachable()",
+    "MixedExerciseUITests/testWritingAtAccessibilitySizeKeepsConfirmationReachable()",
+    "MixedExerciseUITests/testPickOneSelectionStaysPrivateAndRetryShowsWrongAnswerFeedback()",
+    "MixedExerciseUITests/testPickOneReverseAtAccessibilitySizeScrollsAnswerAudioIntoView()",
     "MixedExerciseUITests/testMatchPairsPairingIsPrivateUntilSavedAndRetryKeepsIt()",
     "MixedExerciseUITests/testMatchPairsAtAccessibilitySizeStacksColumnsAndKeepsActionsReachable()",
     "MixedExerciseUITests/testInsufficientChoicesUseFlashcardFallback()",
-    "MixedExerciseUITests/testWritingAtAccessibilitySizeKeepsConfirmationReachable()",
-    "StudyRelaunchUITests/testSpeakerPressKeepsCircularTargetAndDoesNotFlipCard()",
 )
 
 

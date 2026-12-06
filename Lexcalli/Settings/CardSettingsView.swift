@@ -73,14 +73,22 @@ private struct VoiceRow: View {
     /// Not shown; a new value makes the row look up the voice again.
     let revision: Int
 
+    @State private var voice: AVSpeechSynthesisVoice?
+    @State private var isLookingUp = true
+
     var body: some View {
-        let voice = AVSpeechSynthesisVoice.best(for: language)
         LabeledContent(Locale.current.name(of: language)) {
-            if let voice {
+            if isLookingUp {
+                ProgressView()
+            } else if let voice {
                 Text("\(voice.name), \(voice.quality.title)")
             } else {
                 Text("No Voice Installed")
             }
+        }
+        .task(id: revision) {
+            voice = await AVSpeechSynthesisVoice.best(for: language)
+            isLookingUp = false
         }
     }
 }
