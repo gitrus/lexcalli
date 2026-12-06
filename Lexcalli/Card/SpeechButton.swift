@@ -23,9 +23,9 @@ struct SpeechButton: View {
                 guard !Task.isCancelled else { return }
                 let utterance = AVSpeechUtterance(string: text)
                 utterance.voice = voice
+                // Deliberately not `prefersAssistiveTechnologySettings`: with VoiceOver or Spoken Content on, it swaps in
+                // the user's voice for the system language, which spells a foreign word letter by letter.
                 utterance.rate = configuration.speechRate
-                // While VoiceOver or Spoken Content runs, use the voice and rate the user chose there.
-                utterance.prefersAssistiveTechnologySettings = true
                 Self.synthesizer.stopSpeaking(at: .immediate)
                 Self.synthesizer.speak(utterance)
             }
