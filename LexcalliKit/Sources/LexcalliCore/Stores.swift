@@ -12,10 +12,12 @@ public struct DeckSummary: Identifiable, Hashable, Sendable {
     public var studiedCardCount: Int
     /// A card review is saved, whether or not it's projected yet; unlocks Mixed.
     public var hasCardReviews: Bool
+    /// Hidden from the deck list and practice; its notes, cards and history are kept.
+    public var isArchived: Bool
 
     public init(
         id: Deck.ID, name: String, termLanguage: Locale.Language, meaningLanguage: Locale.Language, noteCount: Int,
-        cardCount: Int, studiedCardCount: Int, hasCardReviews: Bool = false
+        cardCount: Int, studiedCardCount: Int, hasCardReviews: Bool = false, isArchived: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -25,9 +27,10 @@ public struct DeckSummary: Identifiable, Hashable, Sendable {
         self.cardCount = cardCount
         self.studiedCardCount = studiedCardCount
         self.hasCardReviews = hasCardReviews
+        self.isArchived = isArchived
     }
 
-    public init(_ deck: Deck, studiedCardCount: Int = 0, hasCardReviews: Bool = false) {
+    public init(_ deck: Deck, studiedCardCount: Int = 0, hasCardReviews: Bool = false, isArchived: Bool = false) {
         self.init(
             id: deck.id,
             name: deck.name,
@@ -36,7 +39,8 @@ public struct DeckSummary: Identifiable, Hashable, Sendable {
             noteCount: deck.notes.count,
             cardCount: deck.notes.reduce(0) { $0 + $1.cards.count },
             studiedCardCount: studiedCardCount,
-            hasCardReviews: hasCardReviews
+            hasCardReviews: hasCardReviews,
+            isArchived: isArchived
         )
     }
 }
@@ -49,7 +53,15 @@ public protocol DeckStore: Sendable {
     func deck(_ id: Deck.ID) -> AsyncThrowingStream<Deck?, any Error>
 
     /// Upserts the deck and its notes. New notes get cards due from `date`; existing cards keep their history.
+    /// A new deck starts unarchived; an existing one keeps its archive state.
     func save(_ deck: Deck, at date: Date) async throws
+
+    /// Saves a deck the learner imported, as `save` does, and brings it back from the archive, in one write.
+    func saveImported(_ deck: Deck, at date: Date) async throws
+
+    /// Hides the deck from lists and practice, or shows it again, keeping everything in it.
+    /// Throws `ReviewStoreError.unknownDeck` when the deck doesn't exist.
+    func setArchived(_ isArchived: Bool, deck: Deck.ID) async throws
 }
 
 public struct OpenedSession: Hashable, Sendable {

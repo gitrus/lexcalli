@@ -12,6 +12,7 @@ struct DeckRecord: Codable, FetchableRecord, PersistableRecord {
     var termLanguage: String
     var meaningLanguage: String
 
+    // `is_archived` is left out, so saving a deck keeps its archive state.
     enum CodingKeys: String, CodingKey {
         case id, name
         case termLanguage = "term_language"

@@ -63,6 +63,22 @@ final class ReferenceStore: TestableStore {
         }
     }
 
+    @concurrent func saveImported(_ deck: Deck, at date: Date) async throws {
+        state.withLock { state in
+            state.save(deck, at: date)
+            state.archivedDecks.remove(deck.id)
+            state.notifyObservers()
+        }
+    }
+
+    @concurrent func setArchived(_ isArchived: Bool, deck: Deck.ID) async throws {
+        try state.withLock { state in
+            guard state.decks[deck] != nil else { throw ReviewStoreError.unknownDeck(deck) }
+            if isArchived { state.archivedDecks.insert(deck) } else { state.archivedDecks.remove(deck) }
+            state.notifyObservers()
+        }
+    }
+
     @concurrent func openSession(
         _ id: PracticeSession.ID, deck deckID: Deck.ID, mode: PracticeMode, at date: Date
     ) async throws -> OpenedSession {
@@ -172,6 +188,7 @@ private enum Observer: Sendable {
 
 private struct State: Sendable {
     var decks: [Deck.ID: Deck] = [:]
+    var archivedDecks: Set<Deck.ID> = []
     var noteDecks: [Note.ID: Deck.ID] = [:]
     var projections: [Card.ID: CardProjection] = [:]
     var events: [UUID: CardReviewEvent] = [:]
@@ -275,7 +292,8 @@ private struct State: Sendable {
                     studiedCardCount: deck.notes.flatMap(\.cards).count {
                         projections[$0.id]?.scheduling.state != .new
                     },
-                    hasCardReviews: hasCardReviews(deck: deck.id)
+                    hasCardReviews: hasCardReviews(deck: deck.id),
+                    isArchived: archivedDecks.contains(deck.id)
                 )
             }
             .sorted {

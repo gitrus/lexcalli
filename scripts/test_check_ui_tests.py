@@ -17,11 +17,11 @@ class UITestGateTests(unittest.TestCase):
     def test_all_required_journeys_pass(self):
         self.assertEqual(validate(self.summary, self.report()), [])
 
-    def test_mixed_journeys_are_required_and_cannot_be_skipped(self):
+    def test_journeys_are_required_and_cannot_be_skipped(self):
         journeys = {
-            "MixedExerciseUITests/testMixedUnlocksAfterSavedReviewAndRelaunch()",
+            "StudyJourneyUITests/testFlashcardStudyUnlocksMixedAndSurvivesRelaunch()",
             "MixedExerciseUITests/testWritingRetryRetainsFinalFeedbackAndSurvivesRelaunch()",
-            "MixedExerciseUITests/testPickOneSelectionIsPrivateUntilConfirmationAndFinishSaves()",
+            "MixedExerciseUITests/testPickOneSelectionStaysPrivateAndRetryShowsWrongAnswerFeedback()",
             "MixedExerciseUITests/testInsufficientChoicesUseFlashcardFallback()",
             "MixedExerciseUITests/testWritingAtAccessibilitySizeKeepsConfirmationReachable()",
         }
@@ -34,7 +34,7 @@ class UITestGateTests(unittest.TestCase):
                 reports = [case for case in reports if case["nodeIdentifier"] != name]
                 self.assertTrue(validate(self.summary, {"testNodes": reports}))
 
-    def test_settings_alone_does_not_satisfy_gate(self):
+    def test_one_journey_alone_does_not_satisfy_gate(self):
         self.summary["passedTests"] = 1
         self.cases = self.cases[:1]
         errors = validate(self.summary, self.report())

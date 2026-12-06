@@ -44,9 +44,12 @@ jobs:
   ui-tests:
     needs: check
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 38
     steps:
       - uses: actions/checkout@v7
+      # The first app launch on a cold simulator can time out the first test; boot it while nothing waits on it.
+      - name: Boot simulator
+        run: xcrun simctl bootstatus "iPhone 17" -b
       # Unlike `just ui-test`, CI relies on the xcodebuild exit code without scripts/check_ui_tests.py.
       - name: UI tests
         run: >-
@@ -55,9 +58,10 @@ jobs:
           -derivedDataPath "$DERIVED_DATA" -resultBundlePath "$DERIVED_DATA/ui-tests.xcresult"
           -parallel-testing-enabled NO -quiet test
       - name: Upload test results
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: ui-tests.xcresult
           path: .build/xcode/ui-tests.xcresult
           if-no-files-found: ignore
+          retention-days: 7

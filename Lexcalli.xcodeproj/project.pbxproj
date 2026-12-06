@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000010 /* LexcalliCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000020 /* LexcalliCore */; };
 		A10000000000000000000011 /* LexcalliStore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* LexcalliStore */; };
+		A10000000000000000000012 /* LexcalliImport in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000022 /* LexcalliImport */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -46,6 +47,7 @@
 			files = (
 				A10000000000000000000010 /* LexcalliCore in Frameworks */,
 				A10000000000000000000011 /* LexcalliStore in Frameworks */,
+				A10000000000000000000012 /* LexcalliImport in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -99,6 +101,7 @@
 			packageProductDependencies = (
 				A10000000000000000000020 /* LexcalliCore */,
 				A10000000000000000000021 /* LexcalliStore */,
+				A10000000000000000000022 /* LexcalliImport */,
 			);
 			productName = Lexcalli;
 			productReference = A10000000000000000000030 /* Lexcalli.app */;
@@ -228,7 +231,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.gitrus.lexcalli;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -259,7 +262,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.gitrus.lexcalli;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -278,7 +281,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.gitrus.lexcalli.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -294,7 +297,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.gitrus.lexcalli.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -470,6 +473,10 @@
 		A10000000000000000000021 /* LexcalliStore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LexcalliStore;
+		};
+		A10000000000000000000022 /* LexcalliImport */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LexcalliImport;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

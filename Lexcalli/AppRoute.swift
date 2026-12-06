@@ -5,6 +5,7 @@ import SwiftUI
 /// comes along only as the title to show while it loads, so the title doesn't arrive late.
 enum AppRoute: Hashable, Codable {
     case deck(Deck.ID, name: String)
+    case archivedDecks
     case word(Note.ID, deck: Deck.ID)
     case practice(deck: Deck.ID, name: String)
     case mixedPractice(deck: Deck.ID, name: String)
@@ -14,6 +15,7 @@ enum AppRoute: Hashable, Codable {
     var destination: some View {
         switch self {
         case .deck(let id, let name): DeckView(deckID: id, name: name)
+        case .archivedDecks: ArchivedDecksView()
         case .word(let id, let deckID): WordView(noteID: id, deckID: deckID)
         case .practice(let deckID, let name): PracticeSessionView(deckID: deckID, name: name)
         case .mixedPractice(let deckID, let name): PracticeSessionView(deckID: deckID, name: name, mode: .mixed)
