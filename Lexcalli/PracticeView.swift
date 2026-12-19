@@ -61,34 +61,65 @@ private struct PracticeMixSection: View {
     @Environment(\.practice) private var configuration
 
     var body: some View {
-        Section("Mixes") {
-            switch mixes {
-            case .loading: ProgressView()
-            case .failed(let message): LoadFailureView(title: "Mixes Unavailable", message: message)
-            case .value(let mixes):
-                ForEach(mixes) { mix in
-                    VStack(alignment: .leading, spacing: configuration.controlSpacing) {
-                        HStack {
-                            Text(mix.name).font(.headline)
-                            Spacer()
-                            Button("Edit") { edit(mix) }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Edit \(mix.name)")
-                        }
-                        PracticeModeButtons(
-                            name: mix.name, key: "mix.\(mix.id.uuidString)", exercisesUnlocked: true,
-                            flashcards: { open(.mixPractice(mix.id, name: mix.name, mode: .flashcards)) },
-                            exercises: { open(.mixPractice(mix.id, name: mix.name, mode: .mixed)) })
-                    }
-                }
+        switch mixes {
+        case .loading:
+            Section("Mixes") { ProgressView() }
+                .listRowBackground(Color.paper)
+        case .failed(let message):
+            Section("Mixes") { LoadFailureView(title: "Mixes Unavailable", message: message) }
+                .listRowBackground(Color.paper)
+        case .value(let mixes):
+            ForEach(mixes) { mix in
+                PracticeMixCard(mix: mix, first: mix.id == mixes.first?.id, open: open, edit: edit)
+            }
+            Section {
                 Button("Create Mix", systemImage: "plus") {
                     edit(PracticeMix(name: "", deckIDs: []))
                 }
+                .buttonStyle(.glass)
+                .controlSize(configuration.exerciseControlSize)
                 .disabled((activeDeckCount ?? 0) < 2)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } header: {
+                if mixes.isEmpty { Text("Mixes") }
+            } footer: {
                 if let activeDeckCount, activeDeckCount < 2 {
-                    Text("Add or unarchive two decks to create a Mix.").foregroundStyle(.secondary)
+                    Text("Add or unarchive two decks to create a Mix.")
+                        .font(configuration.modeHintFont)
                 }
             }
+        }
+    }
+}
+
+private struct PracticeMixCard: View {
+    let mix: PracticeMix
+    let first: Bool
+    let open: (AppRoute) -> Void
+    let edit: (PracticeMix) -> Void
+    @Environment(\.deckList) private var deckList
+
+    var body: some View {
+        Section {
+            HStack {
+                Label {
+                    Text(mix.name).font(deckList.rowTitleFont)
+                } icon: {
+                    Image(systemName: "shuffle").accessibilityHidden(true)
+                }
+                .labelStyle(.glassIcon)
+                Spacer()
+                Button("Edit") { edit(mix) }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Edit \(mix.name)")
+            }
+            PracticeModeButtons(
+                name: mix.name, key: "mix.\(mix.id.uuidString)", exercisesUnlocked: true,
+                flashcards: { open(.mixPractice(mix.id, name: mix.name, mode: .flashcards)) },
+                exercises: { open(.mixPractice(mix.id, name: mix.name, mode: .mixed)) })
+        } header: {
+            if first { Text("Mixes") }
         }
         .listRowBackground(Color.paper)
     }
@@ -134,25 +165,31 @@ private struct PracticeModeButtons: View {
                 .fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: configuration.controlSpacing) { buttons }
         }
-        .labelStyle(.titleAndIcon)
         .buttonStyle(.glass)
         .controlSize(configuration.exerciseControlSize)
     }
 
     @ViewBuilder private var buttons: some View {
         Button(action: flashcards) {
-            Label("Flashcards", systemImage: "rectangle.on.rectangle")
+            modeLabel("Flashcards", systemImage: "rectangle.on.rectangle")
         }
         .accessibilityLabel("Flashcards — \(name)")
         .accessibilityIdentifier("practice.flashcards.\(key)")
 
         Button(action: exercises) {
-            Label("Exercises", systemImage: "shuffle")
+            modeLabel("Exercises", systemImage: "pencil")
         }
         .disabled(!exercisesUnlocked)
         .accessibilityLabel("Exercises — \(name)")
         .accessibilityHint(exercisesUnlocked ? "" : "Complete a flashcard review to unlock Exercises.")
         .accessibilityIdentifier("practice.mixed.\(key)")
+    }
+
+    private func modeLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        HStack(spacing: configuration.modeIconSpacing) {
+            Image(systemName: systemImage).accessibilityHidden(true)
+            Text(title)
+        }
     }
 }
 
