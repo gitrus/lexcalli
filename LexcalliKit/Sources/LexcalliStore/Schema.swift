@@ -28,6 +28,7 @@ extension DatabaseMigrator {
                 table.add(column: "is_archived", .boolean).notNull().defaults(to: false)
             }
         }
+        migrator.registerMigration("v4-practice-mixes", foreignKeyChecks: .deferred, migrate: createPracticeMixes)
         return migrator
     }
 }

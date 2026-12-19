@@ -12,31 +12,28 @@ extension DatabaseStore {
             if let existing = try Self.fetchSession(id, db) {
                 // A retried open after a lost acknowledgement: same session, minus notes already answered.
                 guard existing.status == .open else { throw ReviewStoreError.sessionNotOpen(id) }
-                guard existing.deckID == deckID, existing.mode == mode else {
+                guard existing.source == .deck(deckID), existing.mode == mode else {
                     throw ReviewStoreError.incompatibleSession(id)
                 }
                 return OpenedSession(
-                    session: existing, queue: try Self.queue(for: existing, at: date, db),
+                    session: existing, deck: deckID, queue: try Self.queue(for: existing, deck: deckID, at: date, db),
                     recovered: ProjectionReport(needsRecalculation: try Self.pendingRepairs(db)))
             }
 
             if mode == .mixed, try !Self.deckHasSavedCardReview(deckID, db) {
                 throw ReviewStoreError.mixedLocked(deckID)
             }
-            var report = ProjectionReport()
-            let open = try PracticeSessionRecord.filter { $0.endedAt == nil }
-                .order { [$0.openedAt, $0.id] }
-                .fetchAll(db)
-            for session in open {
-                report.merge(try Self.end(session.id, at: date, projector: projector, db))
-            }
-
-            let reported = Set(report.needsRecalculation + report.failedCards)
-            report.needsRecalculation += try Self.pendingRepairs(db).filter { !reported.contains($0) }
-
+            let report = try Self.recoverSessions(at: date, projector: projector, db)
             let session = PracticeSession(id: id, deckID: deckID, mode: mode, openedAt: date)
             try PracticeSessionRecord(session).insert(db)
-            return OpenedSession(session: session, queue: try Self.queue(for: session, at: date, db), recovered: report)
+            try db.execute(
+                sql: """
+                    INSERT INTO practice_session_deck (session_id, deck_id, position, exercises_unlocked)
+                    VALUES (?, ?, 0, ?)
+                    """, arguments: [id, deckID, mode == .mixed])
+            return OpenedSession(
+                session: session, deck: deckID, queue: try Self.queue(for: session, deck: deckID, at: date, db),
+                recovered: report)
         }
     }
 
@@ -64,7 +61,15 @@ extension DatabaseStore {
             guard try CardRecord.exists(db, key: event.cardID.key),
                 let note = try NoteRecord.fetchOne(db, key: event.cardID.noteID)
             else { throw ReviewStoreError.unknownCard(event.cardID) }
-            guard note.deckID == session.deckID else { throw ReviewStoreError.cardNotInSessionDeck(event.cardID) }
+            switch session.source {
+            case .deck(let deckID):
+                guard note.deckID == deckID else { throw ReviewStoreError.cardNotInSessionDeck(event.cardID) }
+            case .mix:
+                guard let item = try Self.mixItem(for: note.id, in: sessionID, db), item.cardID == event.cardID else {
+                    throw ReviewStoreError.cardNotInSessionDeck(event.cardID)
+                }
+                try Self.requireUnansweredMixItem(item, in: sessionID, db)
+            }
 
             try CardReviewEventRecord(event).insert(db)
             return .recorded
@@ -102,13 +107,16 @@ extension DatabaseStore {
         try await writer.read { db in try Self.fetchEvents(cardID, db) }
     }
 
-    static func end(_ id: PracticeSession.ID, at date: Date, projector: Projector, _ db: Database) throws
-        -> ProjectionReport
-    {
+    private static func end(
+        _ id: PracticeSession.ID, at date: Date, projector: Projector, _ db: Database
+    ) throws -> ProjectionReport {
         var report = ProjectionReport()
         let ended = try PracticeSessionRecord.filter { $0.id == id && $0.endedAt == nil }
             .updateAll(db) { $0.endedAt.set(to: date.milliseconds) }
-        if ended > 0 { report.endedSessions.append(id) }
+        if ended > 0 {
+            report.endedSessions.append(id)
+            try advanceMixCursor(after: id, db)
+        }
 
         let cards = try CardReviewEventRecord.filter { $0.practiceSessionID == id }
             .select(Card.ID.Columns.noteID, Card.ID.Columns.direction).distinct()
@@ -155,19 +163,30 @@ extension DatabaseStore {
         ).map(Card.ID.init(row:)).sorted()
     }
 
-    static func queue(for session: PracticeSession, at date: Date, _ db: Database) throws -> [Card.ID] {
-        let pending = Set(try pendingRepairs(db))
-        // One card per note per session.
-        let answered = Set(
+    static func answeredNotes(in sessionID: PracticeSession.ID, _ db: Database) throws -> Set<Note.ID> {
+        Set(
             try UUID.fetchAll(
                 db,
                 sql: """
                     SELECT note_id FROM card_review_event WHERE practice_session_id = ?
                     UNION SELECT note_id FROM exercise_event WHERE practice_session_id = ?
-                    """, arguments: [session.id, session.id]))
+                    """, arguments: [sessionID, sessionID]))
+    }
+
+    private static func queue(for session: PracticeSession, deck deckID: Deck.ID, at date: Date, _ db: Database) throws
+        -> [Card.ID]
+    {
+        let pending = Set(try pendingRepairs(db))
+        let answered = try answeredNotes(in: session.id, db)
+        return try dueQueue(in: deckID, at: date, pending: pending, answered: answered, db)
+    }
+
+    static func dueQueue(
+        in deckID: Deck.ID, at date: Date, pending: Set<Card.ID>, answered: Set<Note.ID> = [], _ db: Database
+    ) throws -> [Card.ID] {
         let candidates =
             try CardSchedulingRecord
-            .joining(required: CardSchedulingRecord.note.filter { $0.deckID == session.deckID })
+            .joining(required: CardSchedulingRecord.note.filter { $0.deckID == deckID })
             .fetchAll(db)
             .filter { !pending.contains($0.cardID) && !answered.contains($0.cardID.noteID) }
             .map { QueueCandidate(cardID: $0.cardID, due: $0.scheduling.due) }
@@ -175,8 +194,27 @@ extension DatabaseStore {
             from: candidates, now: date, limit: StudyQueue.remainingCapacity(afterAnswering: answered.count))
     }
 
+    static func recoverSessions(at date: Date, projector: Projector, _ db: Database) throws -> ProjectionReport {
+        var report = ProjectionReport()
+        let open = try PracticeSessionRecord.filter { $0.endedAt == nil }
+            .order { [$0.openedAt, $0.id] }
+            .fetchAll(db)
+        for session in open {
+            report.merge(try end(session.id, at: date, projector: projector, db))
+        }
+        let reported = Set(report.needsRecalculation + report.failedCards)
+        report.needsRecalculation += try pendingRepairs(db).filter { !reported.contains($0) }
+        return report
+    }
+
     static func fetchSession(_ id: PracticeSession.ID, _ db: Database) throws -> PracticeSession? {
-        try PracticeSessionRecord.fetchOne(db, key: id)?.session
+        guard let record = try PracticeSessionRecord.fetchOne(db, key: id) else { return nil }
+        if let mixID = record.mixID { return record.session(source: .mix(mixID)) }
+        guard
+            let deckID = try UUID.fetchOne(
+                db, sql: "SELECT deck_id FROM practice_session_deck WHERE session_id = ?", arguments: [id])
+        else { throw ReviewStoreError.incompatibleSession(id) }
+        return record.session(source: .deck(deckID))
     }
 
     static func fetchEvents(_ cardID: Card.ID, _ db: Database) throws -> [CardReviewEvent] {

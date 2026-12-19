@@ -11,8 +11,12 @@ extension DatabaseStore {
             -- Reviewed in a session on this deck. Going by the session keeps the unlock if a note later moves.
             EXISTS (
                 SELECT 1 FROM practice_session
+                JOIN practice_session_deck ON practice_session_deck.session_id = practice_session.id
                 JOIN card_review_event ON card_review_event.practice_session_id = practice_session.id
-                WHERE practice_session.deck_id = \(deckIDExpression)
+                LEFT JOIN practice_session_item ON practice_session_item.session_id = practice_session.id
+                    AND practice_session_item.note_id = card_review_event.note_id
+                WHERE practice_session_deck.deck_id = \(deckIDExpression)
+                    AND (practice_session.mix_id IS NULL OR practice_session_item.deck_id = practice_session_deck.deck_id)
             )
             -- Imported history has no session, so it counts for the note's current deck.
             OR EXISTS (
@@ -47,8 +51,22 @@ extension DatabaseStore {
             guard let session = try Self.fetchSession(event.sessionID, db) else {
                 throw ReviewStoreError.unknownSession(event.sessionID)
             }
-            let noteIDs = Set(
-                try UUID.fetchAll(db, sql: "SELECT id FROM note WHERE deck_id = ?", arguments: [session.deckID]))
+            guard session.status == .open else { throw ReviewStoreError.sessionNotOpen(session.id) }
+            let target = event.attempt.cardID
+            let deckID: Deck.ID
+            switch session.source {
+            case .deck(let id): deckID = id
+            case .mix:
+                guard let item = try Self.mixItem(for: target.noteID, in: session.id, db) else {
+                    throw ReviewStoreError.cardNotInSessionDeck(target)
+                }
+                guard item.exercisesUnlocked else { throw ReviewStoreError.invalidExercise(event.id) }
+                try Self.requireUnansweredMixItem(item, in: session.id, db)
+                deckID = item.deckID
+            }
+            var noteIDs = Set(
+                try UUID.fetchAll(db, sql: "SELECT id FROM note WHERE deck_id = ?", arguments: [deckID]))
+            if case .mix = session.source { noteIDs.insert(target.noteID) }
             try event.validate(in: session, noteIDs: noteIDs)
             try db.execute(
                 sql: """

@@ -2,13 +2,17 @@ import LexcalliCore
 import SwiftUI
 
 struct PracticeSessionView: View {
-    let deckID: Deck.ID
+    let source: PracticeSource
     /// Shown until the deck loads.
     let name: String
     let mode: PracticeMode
 
     init(deckID: Deck.ID, name: String, mode: PracticeMode = .flashcards) {
-        self.deckID = deckID
+        self.init(source: .deck(deckID), name: name, mode: mode)
+    }
+
+    init(source: PracticeSource, name: String, mode: PracticeMode) {
+        self.source = source
         self.name = name
         self.mode = mode
     }
@@ -58,11 +62,12 @@ struct PracticeSessionView: View {
                         dismiss()
                     }
                 }
-                .disabled(model?.isSaving == true || model?.phase == .finishing)
+                .disabled(
+                    model == nil || model?.isSaving == true || model?.phase == .opening || model?.phase == .finishing)
             }
         }
         .task {
-            if model == nil { model = PracticeModel(library: library, deckID: deckID, deckName: name, mode: mode) }
+            if model == nil { model = PracticeModel(library: library, source: source, deckName: name, mode: mode) }
             await model?.open()
         }
     }
@@ -117,17 +122,7 @@ struct PracticeSessionView: View {
                     Label("Session Complete", systemImage: "checkmark.seal")
                 }
             } description: {
-                if model.progress.total == 0 {
-                    Text("No cards in this deck are due now.")
-                } else if mode == .mixed {
-                    VStack {
-                        Text("Exercises completed: \(model.exercisesCompleted)")
-                        Text("Flashcards reviewed: \(reviewed)")
-                        Text("Exercises do not change scheduling yet. Some notes may still be due.")
-                    }
-                } else {
-                    Text("^[\(reviewed) card](inflect: true) reviewed.")
-                }
+                summary(model, reviewed: reviewed)
             } actions: {
                 Button {
                     dismiss()
@@ -137,6 +132,27 @@ struct PracticeSessionView: View {
                 .buttonStyle(.glassProminent)
                 .controlSize(.extraLarge)
             }
+        }
+    }
+
+    @ViewBuilder private func summary(_ model: PracticeModel, reviewed: Int) -> some View {
+        if model.progress.total == 0 {
+            switch source {
+            case .deck: Text("No cards in this deck are due now.")
+            case .mix:
+                Text("A deck needs \(library.mixes.mixConfiguration.minimumPerDeck) due cards to join a Mix.")
+                Text("You can still practice individual decks.")
+            }
+        } else if mode == .mixed {
+            VStack {
+                Text("Exercises completed: \(model.exercisesCompleted)")
+                Text("Flashcards reviewed: \(reviewed)")
+                if model.exercisesCompleted > 0 {
+                    Text("Exercises do not change scheduling yet. Some notes may still be due.")
+                }
+            }
+        } else {
+            Text("^[\(reviewed) card](inflect: true) reviewed.")
         }
     }
 }

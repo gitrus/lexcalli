@@ -31,12 +31,16 @@ public struct PracticeRun: Hashable, Sendable {
         self.items = queue.map { PracticeItem(card: $0, prompt: .flashcard($0)) }
     }
 
-    /// Every mode builds its run here: the engine freezes one prompt per queued card.
+    /// Freeze one prompt per queued card using only its own deck's content.
     public init<R: RandomNumberGenerator>(
-        opened: OpenedSession, notes: [Note], engine: ExerciseEngine, using random: inout R
+        opened: OpenedSession, decks: [Deck.ID: Deck], engines: ExerciseEnginesByMode, using random: inout R
     ) throws {
-        let items = opened.queue.map { card in
-            PracticeItem(card: card, prompt: engine.generate(card: card, notes: notes, using: &random))
+        let items = try opened.items.map { item in
+            guard let deck = decks[item.deckID], deck.notes.contains(where: { $0.id == item.cardID.noteID })
+            else { throw ReviewStoreError.unknownCard(item.cardID) }
+            let mode: PracticeMode = item.exercisesUnlocked ? opened.session.mode : .flashcards
+            let prompt = engines.engine(for: mode).generate(card: item.cardID, notes: deck.notes, using: &random)
+            return PracticeItem(card: item.cardID, prompt: prompt)
         }
         try self.init(session: opened.session, items: items)
     }

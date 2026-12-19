@@ -100,30 +100,48 @@ struct MixedPracticeRunTests {
 
     @Test func everyModeBuildsItsRunThroughThePlan() throws {
         let card = Card.ID(noteID: note.id, direction: .forward)
+        let deck = Deck(
+            name: "Greek", termLanguage: .init(identifier: "el"), meaningLanguage: .init(identifier: "en"),
+            notes: [note])
+        let decks = [deck.id: deck]
         func opened(_ mode: PracticeMode) -> OpenedSession {
             OpenedSession(
-                session: PracticeSession(deckID: UUID(), mode: mode, openedAt: now), queue: [card],
+                session: PracticeSession(deckID: deck.id, mode: mode, openedAt: now), deck: deck.id, queue: [card],
                 recovered: ProjectionReport())
         }
         var random = PickOneExerciseTests.Seeded()
 
         let flashcards = try PracticeRun(
-            opened: opened(.flashcards), notes: [note], engine: ExerciseEnginesByMode.standard.engine(for: .flashcards),
-            using: &random)
+            opened: opened(.flashcards), decks: decks, engines: .standard, using: &random)
         #expect(flashcards.items == [PracticeItem(card: card, prompt: .flashcard(card))])
 
         let writingOnly = ExerciseEnginesByMode([.mixed: [WritingExercise()]])
         let mixed = try PracticeRun(
-            opened: opened(.mixed), notes: [note], engine: writingOnly.engine(for: .mixed), using: &random)
+            opened: opened(.mixed), decks: decks, engines: writingOnly, using: &random)
         let prompt = try #require(WritingExercise().prompt(for: note))
         #expect(mixed.items == [PracticeItem(card: card, prompt: .writing(prompt))])
+
+        let mixSession = PracticeSession(source: .mix(UUID()), mode: .mixed, openedAt: now)
+        let otherNote = Note(term: "chat", meaning: "cat")
+        let otherDeck = Deck(
+            name: "French", termLanguage: .init(identifier: "fr"), meaningLanguage: .init(identifier: "en"),
+            notes: [otherNote])
+        let otherCard = otherNote.cards[0].id
+        let mix = OpenedSession(
+            session: mixSession,
+            items: [
+                SessionQueueItem(cardID: otherCard, deckID: otherDeck.id, exercisesUnlocked: false),
+                SessionQueueItem(cardID: card, deckID: deck.id, exercisesUnlocked: true),
+            ], recovered: ProjectionReport())
+        let mixRun = try PracticeRun(
+            opened: mix, decks: [deck.id: deck, otherDeck.id: otherDeck], engines: writingOnly, using: &random)
+        #expect(mixRun.items.map(\.prompt) == [.flashcard(otherCard), .writing(prompt)])
 
         // A plan cannot smuggle exercise prompts into a Flashcards session.
         let misconfigured = ExerciseEnginesByMode([.flashcards: [WritingExercise()]])
         #expect(throws: PracticeRunError.invalidPrompt) {
             try PracticeRun(
-                opened: opened(.flashcards), notes: [note], engine: misconfigured.engine(for: .flashcards),
-                using: &random)
+                opened: opened(.flashcards), decks: decks, engines: misconfigured, using: &random)
         }
     }
 }

@@ -168,14 +168,16 @@ struct PracticeSessionRecord: Codable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "practice_session"
 
     var id: UUID
-    var deckID: UUID
+    var mixID: UUID?
+    var firstDeferredPosition: Int?
     var openedAt: Int64
     var endedAt: Int64?
     var mode: PracticeMode
 
     enum CodingKeys: String, CodingKey {
         case id, mode
-        case deckID = "deck_id"
+        case mixID = "mix_id"
+        case firstDeferredPosition = "first_deferred_position"
         case openedAt = "opened_at"
         case endedAt = "ended_at"
     }
@@ -188,15 +190,16 @@ struct PracticeSessionRecord: Codable, FetchableRecord, PersistableRecord {
 }
 
 extension PracticeSessionRecord {
-    init(_ session: PracticeSession) {
+    init(_ session: PracticeSession, firstDeferredPosition: Int? = nil) {
+        let mixID: UUID? = if case .mix(let id) = session.source { id } else { nil }
         self.init(
-            id: session.id, deckID: session.deckID, openedAt: session.openedAt.milliseconds,
-            endedAt: session.endedAt?.milliseconds, mode: session.mode)
+            id: session.id, mixID: mixID, firstDeferredPosition: firstDeferredPosition,
+            openedAt: session.openedAt.milliseconds, endedAt: session.endedAt?.milliseconds, mode: session.mode)
     }
 
-    var session: PracticeSession {
+    func session(source: PracticeSource) -> PracticeSession {
         PracticeSession(
-            id: id, deckID: deckID, mode: mode, openedAt: Date(milliseconds: openedAt),
+            id: id, source: source, mode: mode, openedAt: Date(milliseconds: openedAt),
             endedAt: endedAt.map(Date.init(milliseconds:)))
     }
 }

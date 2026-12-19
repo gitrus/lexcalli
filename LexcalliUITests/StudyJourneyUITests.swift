@@ -19,7 +19,7 @@ final class StudyJourneyUITests: XCTestCase {
         XCTAssertTrue(germanFlashcards.waitForExistence(timeout: 10))
         XCTAssertTrue(germanFlashcards.isEnabled)
         XCTAssertFalse(germanMixed.isEnabled)
-        XCTAssertTrue(app.staticTexts["Complete a flashcard review to unlock Mixed."].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Complete a flashcard review to unlock Exercises."].firstMatch.exists)
         attachScreenshot("Practice before first review", app)
 
         // This deck has no recorded audio, so the speaker uses the system read-aloud voice; pressing it never flips.
@@ -97,6 +97,39 @@ final class StudyJourneyUITests: XCTestCase {
         let after = statuses(of: "der Schmetterling", in: app)
         XCTAssertEqual(after.forward, before.forward)
         XCTAssertEqual(after.reverse, before.reverse)
+    }
+
+    func testCreatesRenamesAndReopensMix() {
+        var app = launch()
+        let create = app.buttons["Create Mix"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        let name = app.textFields["Mix name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Travel")
+        let members = app.switches.matching(NSPredicate(format: "identifier BEGINSWITH %@", "mix.member."))
+        XCTAssertTrue(members.element(boundBy: 1).waitForExistence(timeout: 5))
+        members.element(boundBy: 0).tap()
+        members.element(boundBy: 1).tap()
+        app.navigationBars.buttons["Save"].tap()
+        let edit = app.buttons["Edit Travel"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText(" Words")
+        app.navigationBars.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Exercises — Travel Words"].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app = launch()
+        let exercises = app.buttons["Exercises — Travel Words"]
+        XCTAssertTrue(exercises.waitForExistence(timeout: 10))
+        exercises.tap()
+        XCTAssertTrue(app.staticTexts["Nothing Due"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Practice"].waitForExistence(timeout: 5))
     }
 
     private func launch() -> XCUIApplication {

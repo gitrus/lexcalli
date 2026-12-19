@@ -13,7 +13,7 @@ final class PracticeModel {
         case finished(reviewed: Int)
     }
 
-    struct CurrentCard: Equatable {
+    nonisolated struct CurrentCard: Equatable, Sendable {
         let id: Card.ID
         let note: Note
         let termLanguage: Locale.Language
@@ -22,15 +22,14 @@ final class PracticeModel {
 
     private(set) var phase = Phase.opening
     var current: CurrentCard? {
-        guard let prompt = run?.currentPrompt, let deck,
-            let note = deck.notes.first(where: { $0.id == prompt.cardID.noteID })
-        else { return nil }
+        guard let prompt = run?.currentPrompt, let content = cards[prompt.cardID.noteID] else { return nil }
         return CurrentCard(
-            id: prompt.cardID, note: note, termLanguage: deck.termLanguage, meaningLanguage: deck.meaningLanguage)
+            id: prompt.cardID, note: content.note, termLanguage: content.termLanguage,
+            meaningLanguage: content.meaningLanguage)
     }
     var currentPrompt: ExercisePrompt? { run?.currentPrompt }
     /// Writing asks for the term, regardless of the queued card's direction.
-    var writingLanguage: Locale.Language? { deck?.termLanguage }
+    var writingLanguage: Locale.Language? { current?.termLanguage }
     var feedback: ExerciseFeedback? { run?.feedback }
     var hasPendingAnswer: Bool { run?.pending != nil }
     var acceptsAnswer: Bool {
@@ -53,21 +52,21 @@ final class PracticeModel {
     private(set) var needsRepair: [Card.ID] = []
 
     @ObservationIgnored private let library: Library
-    @ObservationIgnored private let deckID: Deck.ID
+    @ObservationIgnored private let source: PracticeSource
     @ObservationIgnored private var isOpening = false
     /// Reused when retrying a lost open.
     @ObservationIgnored private let sessionID = UUID()
     private var run: PracticeRun?
-    @ObservationIgnored private var deck: Deck?
+    @ObservationIgnored private var cards: [Note.ID: CurrentCard] = [:]
     @ObservationIgnored private var failedCommand: Command?
 
     private enum Command {
         case save, finish, recalculate
     }
 
-    init(library: Library, deckID: Deck.ID, deckName: String, mode: PracticeMode = .flashcards) {
+    init(library: Library, source: PracticeSource, deckName: String, mode: PracticeMode) {
         self.library = library
-        self.deckID = deckID
+        self.source = source
         self.deckName = deckName
         self.mode = mode
     }
@@ -83,18 +82,20 @@ final class PracticeModel {
         }
         phase = .opening
         do {
-            var decks = library.decks.deck(deckID).makeAsyncIterator()
-            guard let deck = try await decks.next() ?? nil else {
-                phase = .openFailed(String(localized: "This deck no longer exists."))
-                return
+            let opened: OpenedSession
+            var decks: [Deck.ID: Deck] = [:]
+            switch source {
+            case .deck(let deckID):
+                let deck = try await loadDeck(deckID)
+                decks[deckID] = deck
+                deckName = deck.name
+                opened = try await library.reviews.openSession(sessionID, deck: deckID, mode: mode, at: .now)
+            case .mix(let id):
+                opened = try await library.mixes.openMixSession(sessionID, mix: id, mode: mode, at: .now)
+                for deckID in Set(opened.items.map(\.deckID)) { decks[deckID] = try await loadDeck(deckID) }
             }
-            let opened = try await library.reviews.openSession(sessionID, deck: deckID, mode: mode, at: .now)
-            let prepared = try await Self.prepareRun(
-                opened, deck: deck, engine: library.exerciseEngines.engine(for: opened.session.mode))
-            // Another call may have opened it meanwhile.
-            guard run == nil else { return }
-            self.deck = deck
-            deckName = deck.name
+            let (prepared, content) = try await Self.prepareRun(opened, decks: decks, engines: library.exerciseEngines)
+            cards = content
             run = prepared
             needsRepair = opened.recovered.needsRecalculation + opened.recovered.failedCards
             phase = .studying
@@ -209,10 +210,24 @@ final class PracticeModel {
         }
     }
 
+    private func loadDeck(_ id: Deck.ID) async throws -> Deck {
+        var observation = library.decks.deck(id).makeAsyncIterator()
+        guard let deck = try await observation.next() ?? nil else { throw ReviewStoreError.unknownDeck(id) }
+        return deck
+    }
+
     @concurrent private static func prepareRun(
-        _ opened: OpenedSession, deck: Deck, engine: ExerciseEngine
-    ) async throws -> PracticeRun {
+        _ opened: OpenedSession, decks: [Deck.ID: Deck], engines: ExerciseEnginesByMode
+    ) async throws -> (PracticeRun, [Note.ID: CurrentCard]) {
         var random = SystemRandomNumberGenerator()
-        return try PracticeRun(opened: opened, notes: deck.notes, engine: engine, using: &random)
+        let run = try PracticeRun(opened: opened, decks: decks, engines: engines, using: &random)
+        var cards: [Note.ID: CurrentCard] = [:]
+        for item in opened.items {
+            guard let deck = decks[item.deckID], let note = deck.notes.first(where: { $0.id == item.cardID.noteID })
+            else { throw ReviewStoreError.unknownCard(item.cardID) }
+            cards[note.id] = CurrentCard(
+                id: item.cardID, note: note, termLanguage: deck.termLanguage, meaningLanguage: deck.meaningLanguage)
+        }
+        return (run, cards)
     }
 }
