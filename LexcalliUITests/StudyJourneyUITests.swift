@@ -110,9 +110,14 @@ final class StudyJourneyUITests: XCTestCase {
         name.typeText("Travel")
         let members = app.switches.matching(NSPredicate(format: "identifier BEGINSWITH %@", "mix.member."))
         XCTAssertTrue(members.element(boundBy: 1).waitForExistence(timeout: 5))
-        members.element(boundBy: 0).tap()
-        members.element(boundBy: 1).tap()
-        app.navigationBars.buttons["Save"].tap()
+        for index in 0..<2 {
+            let member = members.element(boundBy: index)
+            member.switches.firstMatch.tap()
+            XCTAssertEqual(member.value as? String, "1")
+        }
+        let save = app.navigationBars.buttons["Save"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
         let edit = app.buttons["Edit Travel"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.tap()
