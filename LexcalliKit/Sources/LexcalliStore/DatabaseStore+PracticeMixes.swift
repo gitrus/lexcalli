@@ -101,8 +101,15 @@ extension DatabaseStore {
     private static func openedMix(
         _ session: PracticeSession, recovered: ProjectionReport, _ database: Database
     ) throws -> OpenedSession {
-        let answered = try answeredNotes(in: session.id, database)
-        let items = try mixItems(in: session.id, database).filter { !answered.contains($0.cardID.noteID) }
+        // A note re-saved into another deck since the round froze leaves the round, as its frozen deck lacks it.
+        let skipped = try answeredNotes(in: session.id, database).union(
+            UUID.fetchAll(
+                database,
+                sql: """
+                    SELECT item.note_id FROM practice_session_item item JOIN note ON note.id = item.note_id
+                    WHERE item.session_id = ? AND note.deck_id != item.deck_id
+                    """, arguments: [session.id]))
+        let items = try mixItems(in: session.id, database).filter { !skipped.contains($0.cardID.noteID) }
         return OpenedSession(session: session, items: items, recovered: recovered)
     }
 

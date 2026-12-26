@@ -28,6 +28,14 @@ struct MixedPracticeRunTests {
         #expect(run.answeredCount == 0 && run.feedback == nil)
     }
 
+    @Test func endedSessionTakesNoNewExerciseAnswers() throws {
+        var run = try writingRun()
+        run.end(at: now)
+        let late = run.answerExercise(.writing("λεξη"), at: now)
+        #expect(late == nil)
+        #expect(run.pending == nil)
+    }
+
     @Test func lastFeedbackRemainsUntilContinueAndSavedCountsAreAccurate() throws {
         var run = try writingRun()
         let frozen = run.currentPrompt

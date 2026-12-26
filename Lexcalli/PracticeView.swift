@@ -12,8 +12,8 @@ struct PracticeView: View {
     var body: some View {
         List {
             PracticeMixSection(
-                mixes: mixes, activeDeckCount: decks.value.map { $0.filter { !$0.isArchived }.count }, open: open,
-                edit: { editing = $0 })
+                mixes: mixes, activeDeckCount: decks.value.map { _ in shownDecks.count }, open: open,
+                create: createMix, edit: { editing = $0 })
             if shownDecks.isEmpty {
                 Section("Decks") {
                     switch decks {
@@ -36,6 +36,15 @@ struct PracticeView: View {
         .listSectionSpacing(sectionSpacing)
         .paperGroupedBackground()
         .navigationTitle("Practice")
+        .toolbar {
+            if mixes.value?.isEmpty == false {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Create Mix", systemImage: "plus", action: createMix)
+                        .accessibilityIdentifier("practice.createMix")
+                        .disabled(shownDecks.count < 2)
+                }
+            }
+        }
         .observe({ [decks = library.decks] in decks.deckSummaries() }, id: 0, into: $decks)
         .observe({ [mixes = library.mixes] in mixes.mixes() }, id: 0, into: $mixes)
         .sheet(item: $editing) { mix in
@@ -44,6 +53,10 @@ struct PracticeView: View {
     }
 
     private var shownDecks: [DeckSummary] { decks.value?.filter { !$0.isArchived } ?? [] }
+
+    private func createMix() {
+        editing = PracticeMix(name: "", deckIDs: [])
+    }
 
     private var sectionSpacing: ListSectionSpacing {
         let count = shownDecks.count
@@ -57,6 +70,7 @@ private struct PracticeMixSection: View {
     let mixes: Observed<[PracticeMix]>
     let activeDeckCount: Int?
     let open: (AppRoute) -> Void
+    let create: () -> Void
     let edit: (PracticeMix) -> Void
     @Environment(\.practice) private var configuration
 
@@ -68,34 +82,38 @@ private struct PracticeMixSection: View {
         case .failed(let message):
             Section("Mixes") { LoadFailureView(title: "Mixes Unavailable", message: message) }
                 .listRowBackground(Color.paper)
+        case .value(let mixes) where mixes.isEmpty:
+            Section {
+                Button("Create Mix", systemImage: "plus", action: create)
+                    .buttonStyle(.glass)
+                    .controlSize(configuration.exerciseControlSize)
+                    .disabled((activeDeckCount ?? 0) < 2)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            } header: {
+                Text("Mixes")
+            } footer: {
+                createHint
+            }
         case .value(let mixes):
             ForEach(mixes) { mix in
-                PracticeMixCard(mix: mix, first: mix.id == mixes.first?.id, open: open, edit: edit)
-            }
-            Section {
-                Button("Create Mix", systemImage: "plus") {
-                    edit(PracticeMix(name: "", deckIDs: []))
-                }
-                .buttonStyle(.glass)
-                .controlSize(configuration.exerciseControlSize)
-                .disabled((activeDeckCount ?? 0) < 2)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            } header: {
-                if mixes.isEmpty { Text("Mixes") }
-            } footer: {
-                if let activeDeckCount, activeDeckCount < 2 {
-                    Text("Add or unarchive two decks to create a Mix.")
-                        .font(configuration.modeHintFont)
-                }
+                PracticeMixCard(
+                    mix: mix, first: mix.id == mixes.first?.id, footer: mix.id == mixes.last?.id ? createHint : nil,
+                    open: open, edit: edit)
             }
         }
+    }
+
+    private var createHint: Text? {
+        guard let activeDeckCount, activeDeckCount < 2 else { return nil }
+        return Text("Add or unarchive two decks to create a Mix.").font(configuration.modeHintFont)
     }
 }
 
 private struct PracticeMixCard: View {
     let mix: PracticeMix
     let first: Bool
+    let footer: Text?
     let open: (AppRoute) -> Void
     let edit: (PracticeMix) -> Void
     @Environment(\.deckList) private var deckList
@@ -104,7 +122,13 @@ private struct PracticeMixCard: View {
         Section {
             HStack {
                 Label {
-                    Text(mix.name).font(deckList.rowTitleFont)
+                    VStack(alignment: .leading) {
+                        Text(mix.name)
+                            .font(deckList.rowTitleFont)
+                        Text("\(mix.deckIDs.count) decks")
+                            .font(deckList.rowSubtitleFont)
+                            .foregroundStyle(.secondary)
+                    }
                 } icon: {
                     Image(systemName: "shuffle").accessibilityHidden(true)
                 }
@@ -120,6 +144,8 @@ private struct PracticeMixCard: View {
                 exercises: { open(.mixPractice(mix.id, name: mix.name, mode: .mixed)) })
         } header: {
             if first { Text("Mixes") }
+        } footer: {
+            footer
         }
         .listRowBackground(Color.paper)
     }

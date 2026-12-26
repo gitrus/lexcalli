@@ -16,7 +16,8 @@ public enum PracticeRunError: Error {
 
 /// Progress through frozen items. Saved exercise feedback stays until explicitly continued.
 public struct PracticeRun: Hashable, Sendable {
-    public let session: PracticeSession
+    /// Starts open. Once ended, the run takes no new answers.
+    public private(set) var session: PracticeSession
     public let items: [PracticeItem]
     public private(set) var pending: PendingAttempt?
     public private(set) var feedback: ExerciseFeedback?
@@ -58,6 +59,14 @@ public struct PracticeRun: Hashable, Sendable {
     public var current: Card.ID? { position < items.count ? items[position].card : nil }
     public var currentPrompt: ExercisePrompt? { position < items.count ? items[position].prompt : nil }
     public var isComplete: Bool { current == nil }
+    /// The session ended before the pending answer was saved, so resending it can't succeed.
+    public var hasLostAnswer: Bool { session.status == .ended && pending != nil }
+
+    /// The store ended the session: on finish, or because another one opened. Later calls keep the first date.
+    public mutating func end(at date: Date) {
+        guard session.status == .open else { return }
+        session.endedAt = Date(milliseconds: date.milliseconds)
+    }
 
     /// Duplicate taps or retries retain the first immutable event.
     public mutating func answer(_ rating: Rating, at date: Date, idempotencyKey: UUID = UUID()) -> CardReviewEvent? {
@@ -65,7 +74,7 @@ public struct PracticeRun: Hashable, Sendable {
             guard case .card(let event) = pending else { return nil }
             return event
         }
-        guard feedback == nil, case .flashcard(let card) = currentPrompt else { return nil }
+        guard session.status == .open, feedback == nil, case .flashcard(let card) = currentPrompt else { return nil }
         let event = CardReviewEvent(
             idempotencyKey: idempotencyKey, sessionID: session.id, cardID: card, rating: rating, answeredAt: date)
         pending = .card(event)
@@ -79,7 +88,7 @@ public struct PracticeRun: Hashable, Sendable {
             guard case .exercise(let event) = pending else { return nil }
             return event
         }
-        guard feedback == nil, session.mode == .mixed, let prompt = currentPrompt,
+        guard session.status == .open, feedback == nil, session.mode == .mixed, let prompt = currentPrompt,
             let attempt = ExerciseAttempt(prompt: prompt, response: response)
         else { return nil }
         let event = ExerciseEvent(

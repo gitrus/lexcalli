@@ -21,6 +21,8 @@ struct PracticeSessionView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.practice) private var configuration
     @State private var model: PracticeModel?
+    /// Try Again starts a new attempt, so the screen's task owns every open and leaving cancels it.
+    @State private var openAttempt = 0
     @State private var answerHapticTap = AnswerHapticTap()
 
     var body: some View {
@@ -50,23 +52,24 @@ struct PracticeSessionView: View {
         .navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // Leaves at once, unless the summary has repairs to offer; it's otherwise for sessions that run
-                // out of cards.
+                // Leaves at once, unless the summary has repairs to offer or a lost answer to report; it's
+                // otherwise for sessions that run out of cards.
                 Button("Finish", systemImage: "xmark") {
                     Task {
                         if let model, model.phase == .studying {
                             await model.finish()
-                            guard case .finished = model.phase, model.needsRepair.isEmpty, model.failure == nil
+                            guard case .finished = model.phase, model.needsRepair.isEmpty, model.failure == nil,
+                                !model.hasLostAnswer
                             else { return }
                         }
                         dismiss()
                     }
                 }
-                .disabled(
-                    model == nil || model?.isSaving == true || model?.phase == .opening || model?.phase == .finishing)
+                // Leaving while opening cancels it; the next open ends and projects a session already committed.
+                .disabled(model?.isSaving == true || model?.phase == .finishing)
             }
         }
-        .task {
+        .task(id: openAttempt) {
             if model == nil { model = PracticeModel(library: library, source: source, deckName: name, mode: mode) }
             await model?.open()
         }
@@ -75,7 +78,7 @@ struct PracticeSessionView: View {
     @ViewBuilder
     private func content(_ model: PracticeModel) -> some View {
         switch model.phase {
-        case .opening:
+        case .notStarted, .opening:
             ProgressView()
         case .openFailed(let message):
             ContentUnavailableView {
@@ -83,7 +86,7 @@ struct PracticeSessionView: View {
             } description: {
                 Text(message)
             } actions: {
-                Button("Try Again") { Task { await model.open() } }
+                Button("Try Again") { openAttempt += 1 }
             }
         case .studying, .finishing:
             if let card = model.current {
@@ -116,12 +119,15 @@ struct PracticeSessionView: View {
             }
         case .finished(let reviewed):
             ContentUnavailableView {
-                if model.progress.total == 0 {
+                if model.hasLostAnswer {
+                    Label("Session Ended", systemImage: "exclamationmark.triangle")
+                } else if model.progress.total == 0 {
                     Label("Nothing Due", systemImage: "checkmark.circle")
                 } else {
                     Label("Session Complete", systemImage: "checkmark.seal")
                 }
             } description: {
+                if model.hasLostAnswer { Text("Your last answer wasn't saved. Earlier answers are saved.") }
                 summary(model, reviewed: reviewed)
             } actions: {
                 Button {

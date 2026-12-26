@@ -14,7 +14,8 @@ struct PracticeMixEditor: View {
     init(mix: PracticeMix, decks: [DeckSummary]) {
         self.mix = mix
         self.decks = decks
-        // The item-driven sheet owns these edits until Save.
+        // The item-driven sheet owns these edits until Save. Archived members stay selected but hidden, so
+        // unarchiving a deck brings it back to its Mixes.
         _name = State(initialValue: mix.name)
         _selected = State(initialValue: mix.deckIDs)
     }
@@ -24,20 +25,23 @@ struct PracticeMixEditor: View {
             Form {
                 TextField("Mix name", text: $name)
                 Section {
-                    ForEach(decks.filter { !$0.isArchived || selected.contains($0.id) }) { deck in
-                        Toggle(isOn: membership(of: deck.id)) {
-                            if deck.isArchived {
-                                Text("\(deck.name) (archived)")
-                            } else {
-                                Text(deck.name)
-                            }
-                        }
-                        .accessibilityIdentifier("mix.member.\(deck.id.uuidString)")
+                    ForEach(activeDecks) { deck in
+                        Toggle(deck.name, isOn: membership(of: deck.id))
+                            .accessibilityIdentifier("mix.member.\(deck.id.uuidString)")
                     }
                 } header: {
                     Text("Decks")
                 } footer: {
-                    Text("Choose at least two decks. Archived decks stay in the Mix but are skipped during practice.")
+                    if !hasEnoughActiveDecks {
+                        if activeDecks.count < 2 {
+                            Text("Add or unarchive decks in Decks to choose at least two active decks.")
+                        } else {
+                            Text("Choose at least two active decks to save these deck selections.")
+                        }
+                    }
+                    if decks.contains(where: { $0.isArchived && selected.contains($0.id) }) {
+                        Text("Archived decks stay in this Mix.")
+                    }
                 }
                 if let failure {
                     Text(failure).foregroundStyle(.secondary)
@@ -52,14 +56,25 @@ struct PracticeMixEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { await save() } }
-                        .disabled(saving || !draft.isValid)
+                        .disabled(saving || !canSave)
                 }
             }
         }
         .interactiveDismissDisabled(saving)
     }
 
-    private var draft: PracticeMix { PracticeMix(id: mix.id, name: name, deckIDs: selected) }
+    private var draft: PracticeMix {
+        PracticeMix(id: mix.id, name: name, deckIDs: membershipChanged ? selected : mix.deckIDs)
+    }
+
+    private var membershipChanged: Bool { Set(selected) != Set(mix.deckIDs) }
+    private var activeDecks: [DeckSummary] { decks.filter { !$0.isArchived } }
+    private var hasEnoughActiveDecks: Bool { activeDecks.count(where: { selected.contains($0.id) }) >= 2 }
+
+    private var canSave: Bool {
+        let isRename = !membershipChanged && draft.trimmedName != mix.trimmedName
+        return draft.isValid && (hasEnoughActiveDecks || isRename)
+    }
 
     private func membership(of id: Deck.ID) -> Binding<Bool> {
         Binding {
@@ -71,7 +86,7 @@ struct PracticeMixEditor: View {
     }
 
     private func save() async {
-        guard !saving else { return }
+        guard !saving, canSave else { return }
         saving = true
         failure = nil
         defer { saving = false }

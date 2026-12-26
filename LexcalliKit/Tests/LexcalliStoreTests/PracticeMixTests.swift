@@ -149,6 +149,22 @@ struct PracticeMixTests {
         try reopened.close()
     }
 
+    @Test func reopeningSkipsANoteMovedToAnotherDeck() async throws {
+        var greek = deck("Greek")
+        var french = deck("French")
+        let store = try DatabaseStore.inMemory(decks: [greek, french], at: now)
+        let mix = PracticeMix(name: "Languages", deckIDs: [greek.id, french.id])
+        try await store.save(mix)
+        let opened = try await store.openMixSession(UUID(), mix: mix.id, mode: .flashcards, at: now)
+        let moved = greek.notes.removeFirst()
+        french.notes.append(moved)
+        try await store.save(greek, at: now)
+        try await store.save(french, at: now)
+
+        let retry = try await store.openMixSession(opened.session.id, mix: mix.id, mode: .flashcards, at: now)
+        #expect(retry.items == opened.items.filter { $0.cardID.noteID != moved.id })
+    }
+
     @Test func freezesUnlockAndRejectsCrossDeckExerciseOptions() async throws {
         let greek = deck("Greek")
         let french = deck("French")

@@ -6,6 +6,8 @@ import Observation
 @Observable
 final class PracticeModel {
     enum Phase: Equatable {
+        /// Nothing is running: not opened yet, or the screen left while opening.
+        case notStarted
         case opening
         case openFailed(String)
         case studying
@@ -20,7 +22,7 @@ final class PracticeModel {
         let meaningLanguage: Locale.Language
     }
 
-    private(set) var phase = Phase.opening
+    private(set) var phase = Phase.notStarted
     var current: CurrentCard? {
         guard let prompt = run?.currentPrompt, let content = cards[prompt.cardID.noteID] else { return nil }
         return CurrentCard(
@@ -32,6 +34,7 @@ final class PracticeModel {
     var writingLanguage: Locale.Language? { current?.termLanguage }
     var feedback: ExerciseFeedback? { run?.feedback }
     var hasPendingAnswer: Bool { run?.pending != nil }
+    var hasLostAnswer: Bool { run?.hasLostAnswer == true }
     var acceptsAnswer: Bool {
         phase == .studying && !isSaving && failure == nil && !hasPendingAnswer && feedback == nil
     }
@@ -53,7 +56,6 @@ final class PracticeModel {
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let source: PracticeSource
-    @ObservationIgnored private var isOpening = false
     /// Reused when retrying a lost open.
     @ObservationIgnored private let sessionID = UUID()
     private var run: PracticeRun?
@@ -71,14 +73,12 @@ final class PracticeModel {
         self.mode = mode
     }
 
-    /// The store first ends and projects sessions an earlier launch left open.
+    /// The store first ends and projects every session left open, so the caller's task must be cancelled when the
+    /// screen leaves: a late open would end the session that replaced this one.
     func open() async {
-        guard !isOpening else { return }
-        isOpening = true
-        defer { isOpening = false }
         switch phase {
-        case .opening, .openFailed: break
-        case .studying, .finishing, .finished: return
+        case .notStarted, .openFailed: break
+        case .opening, .studying, .finishing, .finished: return
         }
         phase = .opening
         do {
@@ -95,11 +95,17 @@ final class PracticeModel {
                 for deckID in Set(opened.items.map(\.deckID)) { decks[deckID] = try await loadDeck(deckID) }
             }
             let (prepared, content) = try await Self.prepareRun(opened, decks: decks, engines: library.exerciseEngines)
+            try Task.checkCancellation()
             cards = content
             run = prepared
             needsRepair = opened.recovered.needsRecalculation + opened.recovered.failedCards
             phase = .studying
         } catch {
+            // A cancelled deck load reports a missing deck, so ask the task rather than the error.
+            guard !Task.isCancelled else {
+                phase = .notStarted
+                return
+            }
             phase = .openFailed(error.localizedDescription)
             return
         }
@@ -161,8 +167,7 @@ final class PracticeModel {
         do {
             let report = try await library.reviews.endSession(sessionID, at: .now)
             needsRepair += report.needsRecalculation + report.failedCards
-            failedCommand = nil
-            phase = .finished(reviewed: run?.flashcardsReviewed ?? 0)
+            showEnded(at: .now)
         } catch {
             // Stays open; the next open recovers it.
             phase = .studying
@@ -192,6 +197,12 @@ final class PracticeModel {
         await finish()
     }
 
+    private func showEnded(at date: Date) {
+        run?.end(at: date)
+        failedCommand = nil
+        phase = .finished(reviewed: flashcardsReviewed)
+    }
+
     private func fail(_ command: Command, _ message: String) {
         failedCommand = command
         failure = message
@@ -205,6 +216,8 @@ final class PracticeModel {
             _ = try await library.reviews.record(attempt)
             run?.acknowledge(attempt.id)
             failedCommand = nil
+        } catch ReviewStoreError.sessionNotOpen {
+            showEnded(at: .now)
         } catch {
             fail(.save, String(localized: "Couldn't save your answer. \(error.localizedDescription)"))
         }

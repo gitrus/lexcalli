@@ -103,6 +103,8 @@ final class StudyJourneyUITests: XCTestCase {
         var app = launch()
         let create = app.buttons["Create Mix"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
+        let toolbarCreate = app.navigationBars["Practice"].buttons["practice.createMix"]
+        XCTAssertFalse(toolbarCreate.exists)
         create.tap()
         let name = app.textFields["Mix name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
@@ -120,12 +122,29 @@ final class StudyJourneyUITests: XCTestCase {
         save.tap()
         let edit = app.buttons["Edit Travel"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        let deckCount = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "2 decks")).firstMatch
+        XCTAssertTrue(deckCount.exists)
+        XCTAssertTrue(toolbarCreate.waitForExistence(timeout: 5))
+        toolbarCreate.tap()
+        let cancel = app.navigationBars["Create Mix"].buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+
+        archiveDeck("Japanese Nature", in: app)
+        show("Practice", in: app)
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.tap()
         XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(members.count, 1)
+        XCTAssertTrue(app.staticTexts["Archived decks stay in this Mix."].exists)
+        XCTAssertFalse(save.isEnabled)
         name.tap()
         name.typeText(" Words")
-        app.navigationBars.buttons["Save"].tap()
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
         XCTAssertTrue(app.buttons["Exercises — Travel Words"].waitForExistence(timeout: 5))
+        XCTAssertTrue(deckCount.exists)
 
         app.terminate()
         app = launch()
@@ -151,6 +170,17 @@ final class StudyJourneyUITests: XCTestCase {
         let row = app.buttons[section]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
+    }
+
+    private func archiveDeck(_ name: String, in app: XCUIApplication) {
+        show("Decks", in: app)
+        let deck = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        XCTAssertTrue(deck.waitForExistence(timeout: 5))
+        deck.press(forDuration: 1)
+        let archive = app.buttons["Archive"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        archive.tap()
+        XCTAssertTrue(app.buttons["decks.archived"].waitForExistence(timeout: 5))
     }
 
     private func tap(containing label: String, in app: XCUIApplication) {
