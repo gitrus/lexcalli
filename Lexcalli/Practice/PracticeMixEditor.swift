@@ -32,15 +32,18 @@ struct PracticeMixEditor: View {
                 } header: {
                     Text("Decks")
                 } footer: {
-                    if !hasEnoughActiveDecks {
-                        if activeDecks.count < 2 {
-                            Text("Add or unarchive decks in Decks to choose at least two active decks.")
-                        } else {
-                            Text("Choose at least two active decks to save these deck selections.")
+                    // A Form footer shows only its first view, and both hints can apply.
+                    VStack(alignment: .leading) {
+                        if !hasEnoughActiveDecks {
+                            if activeDecks.count < 2 {
+                                Text("Add or unarchive decks in Decks to choose at least two active decks.")
+                            } else {
+                                Text("Choose at least two active decks to save these deck selections.")
+                            }
                         }
-                    }
-                    if decks.contains(where: { $0.isArchived && selected.contains($0.id) }) {
-                        Text("Archived decks stay in this Mix.")
+                        if decks.contains(where: { $0.isArchived && selected.contains($0.id) }) {
+                            Text("Archived decks stay in this Mix.")
+                        }
                     }
                 }
                 if let failure {
