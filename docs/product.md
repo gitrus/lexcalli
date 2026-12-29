@@ -39,7 +39,6 @@ Learning content, cards, topics, exercises, exercise attempts, and scheduled rev
 
 - First-release feature set and the priority/order of exercise types.
 - Whether mixed practice is the default or users explicitly choose review/practice modes.
-- Whether non-flashcard exercises should count as scheduled card reviews.
 - Specific offline expectations and device/platform scope beyond iOS.
 - Sources and rights for example audio and images; sharing or publishing content.
 - What progress feedback users need besides Anki card scheduling.

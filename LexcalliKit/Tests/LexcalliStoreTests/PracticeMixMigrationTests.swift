@@ -6,7 +6,8 @@ import Testing
 @testable import LexcalliStore
 
 struct PracticeMixMigrationTests {
-    @Test func upgradesV3WithAnOpenSessionBothLogsAndImportedHistory() async throws {
+    @Test(arguments: ["v3-deck-archive", "v4-practice-mixes"])
+    func upgradesWithAnOpenSessionBothLogsAndImportedHistory(_ schema: String) async throws {
         let directory = try TemporaryDirectory()
         let url = directory.url.appending(path: "Lexcalli.sqlite")
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -19,11 +20,12 @@ struct PracticeMixMigrationTests {
         let second = deck.notes[1].cards[0].id
         let reviewed = CardReviewEvent(sessionID: endedID, cardID: first, rating: .good, answeredAt: now)
         let imported = CardReviewEvent(
-            sessionID: nil, cardID: deck.notes[0].cards[1].id, rating: .good, answeredAt: now)
+            sessionID: nil, cardID: deck.notes[0].cards[1].id, rating: .easy, answeredAt: now)
         let pending = CardReviewEvent(sessionID: openID, cardID: second, rating: .good, answeredAt: now)
         let prompt = try #require(WritingExercise().prompt(for: deck.notes[0]))
         let exercise = ExerciseEvent(
-            sessionID: openID, answeredAt: now, attempt: .writing(prompt: prompt, response: deck.notes[0].term))
+            idempotencyKey: UUID(), sessionID: openID, answeredAt: now,
+            attempt: .writing(prompt: prompt, response: deck.notes[0].term), grade: nil)
         let payload = try ExerciseEventPayload(exercise).encoded()
 
         let previous = try DatabaseQueue(path: url.path(), configuration: DatabaseStore.configuration)
@@ -46,9 +48,14 @@ struct PracticeMixMigrationTests {
                     exercise.id, openID, prompt.cardID.noteID, prompt.cardID.direction.rawValue,
                     now.milliseconds, payload,
                 ])
-            _ = try DatabaseStore.project([first, imported.cardID], projector: Projector(), database)
+            for event in [reviewed, imported] {
+                let initial = try #require(try DatabaseStore.fetchProjection(event.cardID, database))
+                let projected = try Projector().project(initial, observations: [SchedulingObservation(event)])
+                try DatabaseStore.saveProjection(projected, database)
+            }
             return try DatabaseStore.fetchProjection(first, database)
         }
+        if schema == "v4-practice-mixes" { try DatabaseMigrator.lexcalli.migrate(previous, upTo: schema) }
         try previous.close()
 
         let upgraded = try DatabaseStore.open(at: url)
@@ -59,14 +66,27 @@ struct PracticeMixMigrationTests {
         #expect(try await upgraded.reviewEvents(of: first) == [reviewed])
         #expect(try await upgraded.reviewEvents(of: imported.cardID) == [imported])
         #expect(try await upgraded.exerciseEvents(in: openID) == [exercise])
+        try await upgraded.writer.read { db in
+            let row = try #require(try Row.fetchOne(db, sql: "SELECT payload, grade FROM exercise_event"))
+            #expect((row["payload"] as Data) == payload)
+            #expect((row["grade"] as Int?) == nil)
+        }
         #expect(try await upgraded.projection(of: first) == projection)
+        let oldEasyProjection = try await upgraded.projection(of: imported.cardID)
         let newSession = try await upgraded.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
         #expect(newSession.recovered.endedSessions == [openID])
         #expect(newSession.recovered.projectedCards == [second])
+        #expect(!newSession.recovered.needsRepair)
+        #expect(try await upgraded.recalculate(imported.cardID) == oldEasyProjection)
         try upgraded.close()
 
         let snapshot = try DatabaseQueue(path: DatabaseStore.snapshotURL(for: url).path())
-        #expect(try await snapshot.read { try $0.columns(in: "practice_session").contains { $0.name == "deck_id" } })
+        try await snapshot.read { db in
+            let exerciseColumns = try db.columns(in: "exercise_event")
+            let sessionColumns = try db.columns(in: "practice_session")
+            #expect(exerciseColumns.allSatisfy { $0.name != "grade" })
+            #expect(sessionColumns.contains { $0.name == "deck_id" } == (schema == "v3-deck-archive"))
+        }
         try snapshot.close()
     }
 }

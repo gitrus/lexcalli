@@ -41,7 +41,7 @@ struct ExerciseEventPayloadTests {
                 prompt: WritingPrompt(
                     cardID: Card.ID(noteID: note, direction: .reverse), question: "what is your name?",
                     expectedAnswer: "πώς σε λένε;"),
-                response: "  πως σε λενε; "))
+                response: "  πως σε λενε; "), grade: nil)
     }
 
     var pickOne: ExerciseEvent {
@@ -54,7 +54,16 @@ struct ExerciseEventPayloadTests {
                     options: [
                         PickOneOption(noteID: other, answer: "tree"), PickOneOption(noteID: note, answer: "house"),
                     ]),
-                selected: other))
+                selected: other), grade: nil)
+    }
+
+    @Test func historicalGradeDoesNotGetRecomputed() throws {
+        let data = Data(Self.frozenWriting.utf8)
+        let decoded = try ExerciseEventPayload.event(from: data, grade: .good)
+        #expect(decoded.attempt.grade == .hard)
+        #expect(decoded.grade == .good)
+        #expect(decoded.schedulingObservation?.rating == .good)
+        #expect(try ExerciseEventPayload(decoded).encoded() == data)
     }
 
     @Test(arguments: [(frozenWriting, 0), (frozenPickOne, 1), (frozenMatchPairs, 2)])

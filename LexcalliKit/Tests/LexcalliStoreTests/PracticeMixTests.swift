@@ -201,6 +201,11 @@ struct PracticeMixTests {
         #expect(try await store.record(valid) == .recorded)
         #expect(try await store.exerciseEvents(in: opened.session.id) == [valid])
         let next = try await store.openMixSession(UUID(), mix: mix.id, mode: .mixed, at: now)
+        let assessed = valid.attempt.cardID
+        #expect(next.recovered.projectedCards.contains(assessed))
+        #expect(!next.recovered.needsRepair)
+        #expect(try await store.projection(of: assessed)?.checkpoint?.eventCount == 1)
+        #expect(try await store.reviewEvents(of: assessed).isEmpty)
         #expect(next.items.contains { $0.deckID == french.id && $0.exercisesUnlocked })
     }
 

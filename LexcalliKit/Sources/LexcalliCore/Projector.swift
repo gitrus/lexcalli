@@ -1,7 +1,24 @@
 import FSRS
 import Foundation
 
-/// Applies card review events through FSRS-6. Pure: applying from a checkpoint equals rebuilding.
+/// A rated answer from either review log, without the source event's payload.
+public struct SchedulingObservation: Hashable, Sendable {
+    public let cardID: Card.ID
+    public let rating: Rating
+    public let position: ReviewPosition
+
+    public init(cardID: Card.ID, rating: Rating, position: ReviewPosition) {
+        self.cardID = cardID
+        self.rating = rating
+        self.position = position
+    }
+
+    public init(_ event: CardReviewEvent) {
+        self.init(cardID: event.cardID, rating: event.rating, position: event.position)
+    }
+}
+
+/// Applies rated answers through FSRS-6. Applying from a checkpoint equals rebuilding.
 /// The only file using swift-fsrs types; `FSRS::` tells them apart from this module's.
 public struct Projector: Sendable {
     private let scheduler: FSRS::FSRS
@@ -10,11 +27,11 @@ public struct Projector: Sendable {
         scheduler = FSRS::FSRS(parameters: parameters)
     }
 
-    /// Applies events after the checkpoint; throws `.outOfOrder` if earlier history changed, then `rebuild`.
-    public func project(_ projection: CardProjection, events: [CardReviewEvent]) throws(ProjectionError)
+    /// Applies observations after the checkpoint; throws `.outOfOrder` if earlier history changed, then `rebuild`.
+    public func project(_ projection: CardProjection, observations: [SchedulingObservation]) throws(ProjectionError)
         -> CardProjection
     {
-        let history = try sorted(events, of: projection.cardID)
+        let history = try sorted(observations, of: projection.cardID)
         var applied = 0
         if let checkpoint = projection.checkpoint {
             applied = history.prefix { $0.position <= checkpoint.position }.count
@@ -23,11 +40,11 @@ public struct Projector: Sendable {
         return try apply(history, from: applied, to: projection)
     }
 
-    /// Skips events the baseline covers and applies the rest.
-    public func rebuild(cardID: Card.ID, baseline: SchedulingBaseline, events: [CardReviewEvent])
+    /// Skips observations the baseline covers and applies the rest.
+    public func rebuild(cardID: Card.ID, baseline: SchedulingBaseline, observations: [SchedulingObservation])
         throws(ProjectionError) -> CardProjection
     {
-        let history = try sorted(events, of: cardID)
+        let history = try sorted(observations, of: cardID)
         let covered = baseline.checkpoint.map { checkpoint in
             history.prefix { $0.position <= checkpoint.position }.count
         }
@@ -42,23 +59,26 @@ public struct Projector: Sendable {
         return try apply(history, from: covered ?? 0, to: start)
     }
 
-    private func sorted(_ events: [CardReviewEvent], of cardID: Card.ID) throws(ProjectionError) -> [CardReviewEvent] {
-        if let foreign = events.first(where: { $0.cardID != cardID }) {
-            throw .foreignEvent(foreign.idempotencyKey, expected: cardID)
+    private func sorted(_ observations: [SchedulingObservation], of cardID: Card.ID)
+        throws(ProjectionError) -> [SchedulingObservation]
+    {
+        if let foreign = observations.first(where: { $0.cardID != cardID }) {
+            throw .foreignEvent(foreign.position.idempotencyKey, expected: cardID)
         }
-        return events.sorted { $0.position < $1.position }
+        return observations.sorted { $0.position < $1.position }
     }
 
-    private func apply(_ history: [CardReviewEvent], from index: Int, to projection: CardProjection)
+    private func apply(_ history: [SchedulingObservation], from index: Int, to projection: CardProjection)
         throws(ProjectionError) -> CardProjection
     {
         guard index < history.count else { return projection }
         var card = FSRS::Card(projection.scheduling)
         for event in history[index...] {
             do {
-                card = try scheduler.next(card: card, now: event.answeredAt, grade: FSRS::Rating(event.rating)).card
+                let rating = FSRS::Rating(event.rating)
+                card = try scheduler.next(card: card, now: event.position.answeredAt, grade: rating).card
             } catch {
-                throw .scheduler(event.idempotencyKey, String(describing: error))
+                throw .scheduler(event.position.idempotencyKey, String(describing: error))
             }
         }
         return CardProjection(

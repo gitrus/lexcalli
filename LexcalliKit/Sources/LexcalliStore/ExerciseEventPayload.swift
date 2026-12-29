@@ -123,20 +123,21 @@ extension ExerciseEventPayload {
     }
 
     /// A newer version or an unreadable row is reported, never trapped on.
-    static func event(from data: Data) throws -> ExerciseEvent {
+    static func event(from data: Data, grade: ExerciseGrade? = nil) throws -> ExerciseEvent {
         // The version is read first, so a future format isn't misreported as corruption.
         struct Header: Decodable { var version: Int }
         guard let header = try? JSONDecoder().decode(Header.self, from: data) else {
             throw StoreError.corruptRow("exercise_event")
         }
         guard header.version == version else { throw StoreError.unsupportedPayloadVersion(header.version) }
-        guard let payload = try? JSONDecoder().decode(Self.self, from: data), let event = payload.event else {
+        guard let payload = try? JSONDecoder().decode(Self.self, from: data), let event = payload.event(grade: grade)
+        else {
             throw StoreError.corruptRow("exercise_event")
         }
         return event
     }
 
-    private var event: ExerciseEvent? {
+    private func event(grade: ExerciseGrade?) -> ExerciseEvent? {
         let mapped: ExerciseAttempt
         switch attempt {
         case .writing(let prompt, let response):
@@ -161,7 +162,7 @@ extension ExerciseEventPayload {
             mapped = .matchPairs(prompt: prompt, pairing: pairing)
         }
         return ExerciseEvent(
-            idempotencyKey: idempotencyKey, sessionID: sessionID, answeredAt: answeredAt, attempt: mapped)
+            idempotencyKey: idempotencyKey, sessionID: sessionID, answeredAt: answeredAt, attempt: mapped, grade: grade)
     }
 }
 

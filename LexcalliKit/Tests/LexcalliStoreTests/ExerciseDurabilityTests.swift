@@ -29,7 +29,9 @@ struct ExerciseDurabilityTests {
                 sql: "INSERT INTO practice_session (id, deck_id, opened_at, ended_at) VALUES (?, ?, ?, ?)",
                 arguments: [session, deck.id, now.milliseconds, now.milliseconds])
             try CardReviewEventRecord(event).insert(database)
-            _ = try DatabaseStore.project([card], projector: Projector(), database)
+            let initial = try #require(try DatabaseStore.fetchProjection(card, database))
+            let projected = try Projector().project(initial, observations: [SchedulingObservation(event)])
+            try DatabaseStore.saveProjection(projected, database)
         }
         let projection = try await original.projection(of: card)
         try original.close()
@@ -76,7 +78,82 @@ struct ExerciseDurabilityTests {
         }
     }
 
-    @Test func exerciseSnapshotsAndUnlockSurviveRecoveryWithoutSchedulingCredit() async throws {
+    @Test func failedGradeMigrationLeavesV4AndSnapshotUntouched() async throws {
+        let session = UUID()
+        let prompt = try #require(WritingExercise().prompt(for: deck.notes[0]))
+        let payload = try ExerciseEventPayload(
+            ExerciseEvent(sessionID: session, answeredAt: now, attempt: .writing(prompt: prompt, response: "λέξη"))
+        ).encoded()
+        let original = try DatabaseQueue(path: url.path(), configuration: DatabaseStore.configuration)
+        try DatabaseMigrator.lexcalli.migrate(original, upTo: "v4-practice-mixes")
+        try await original.write { database in
+            try DatabaseStore.save(deck, at: now, database)
+            try database.execute(
+                sql: "INSERT INTO practice_session (id, opened_at, ended_at, mode) VALUES (?, ?, ?, 1)",
+                arguments: [session, now.milliseconds, now.milliseconds])
+            try database.execute(
+                sql: """
+                    INSERT INTO practice_session_deck (session_id, deck_id, position, exercises_unlocked)
+                    VALUES (?, ?, 0, 1)
+                    """, arguments: [session, deck.id])
+            try database.execute(
+                sql: """
+                    INSERT INTO exercise_event
+                    (idempotency_key, practice_session_id, note_id, direction, answered_at, payload)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    UUID(), session, prompt.cardID.noteID, prompt.cardID.direction.rawValue, now.milliseconds, payload,
+                ])
+            // The existing column makes the actual v5 migration fail, inside the copy.
+            try database.execute(sql: "ALTER TABLE exercise_event ADD COLUMN grade TEXT")
+        }
+        let before = try await original.read(Self.contents)
+        try original.close()
+
+        #expect {
+            try DatabaseStore.open(at: url)
+        } throws: { error in
+            guard case StoreOpenError.migrationFailed(let snapshot, _) = error else { return false }
+            return snapshot == DatabaseStore.snapshotURL(for: url)
+        }
+        #expect(before["exercise_event"]?.count == 1)
+        #expect(before["grdb_migrations"]?.count == 4)
+        for file in [url, DatabaseStore.snapshotURL(for: url)] {
+            let database = try DatabaseQueue(path: file.path())
+            #expect(try await database.read(Self.contents) == before)
+            try database.close()
+        }
+    }
+
+    @Test func unreadablePayloadDoesNotBlockScheduling() async throws {
+        let store = try DatabaseStore.open(at: url)
+        try await store.save(deck, at: now)
+        let first = try await store.openSession(UUID(), deck: deck.id, at: now)
+        _ = try await store.record(
+            CardReviewEvent(sessionID: first.session.id, cardID: first.queue[0], rating: .good, answeredAt: now))
+        let mixed = try await store.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
+        let prompt = try #require(WritingExercise().prompt(for: deck.notes[0]))
+        let event = ExerciseEvent(
+            sessionID: mixed.session.id, answeredAt: now, attempt: .writing(prompt: prompt, response: "λέξη"))
+        _ = try await store.record(event)
+        try await store.writer.write { try $0.execute(sql: "UPDATE exercise_event SET payload = x'00'") }
+        try store.close()
+
+        let reopened = try DatabaseStore.open(at: url)
+        let recovery = try await reopened.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
+        #expect(recovery.recovered.projectedCards == [prompt.cardID])
+        #expect(!recovery.recovered.needsRepair)
+        let projected = try #require(try await reopened.projection(of: prompt.cardID))
+        #expect(projected.checkpoint?.eventCount == 1)
+        #expect(try await reopened.recalculate(prompt.cardID) == projected)
+        await #expect(throws: StoreError.corruptRow("exercise_event")) {
+            _ = try await reopened.exerciseEvents(in: mixed.session.id)
+        }
+        try reopened.close()
+    }
+
+    @Test func exerciseSnapshotsAndGradesSurviveRecovery() async throws {
         let store = try DatabaseStore.open(at: url)
         try await store.save(deck, at: now)
         let first = try await store.openSession(UUID(), deck: deck.id, at: now)
@@ -92,13 +169,14 @@ struct ExerciseDurabilityTests {
         }
         let prompt = try #require(WritingExercise().prompt(for: deck.notes[0]))
         let event = ExerciseEvent(
-            sessionID: mixed.session.id, answeredAt: now, attempt: .writing(prompt: prompt, response: "  λεξη "))
+            sessionID: mixed.session.id, answeredAt: now.addingTimeInterval(1),
+            attempt: .writing(prompt: prompt, response: "  λεξη "))
         _ = try await store.record(event)
         let choice = PickOnePrompt(
             cardID: deck.notes[1].cards[0].id, question: deck.notes[1].term, expectedAnswer: deck.notes[1].meaning,
             options: deck.notes.map { PickOneOption(noteID: $0.id, answer: $0.meaning) })
         let choiceEvent = ExerciseEvent(
-            sessionID: mixed.session.id, answeredAt: now.addingTimeInterval(1),
+            sessionID: mixed.session.id, answeredAt: now.addingTimeInterval(2),
             attempt: .pickOne(prompt: choice, selected: deck.notes[0].id))
         _ = try await store.record(choiceEvent)
         var changed = deck
@@ -112,12 +190,32 @@ struct ExerciseDurabilityTests {
         #expect(try await summaries.next()?.first { $0.id == deck.id }?.hasCardReviews == true)
         let recovery = try await reopened.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
         #expect(recovery.recovered.endedSessions == [mixed.session.id])
-        #expect(recovery.recovered.projectedCards.isEmpty && !recovery.recovered.needsRepair)
+        let assessed = [event.attempt.cardID, choiceEvent.attempt.cardID]
+        #expect(Set(recovery.recovered.projectedCards) == Set(assessed))
+        #expect(!recovery.recovered.needsRepair)
         #expect(try await reopened.record(event) == .alreadyRecorded)
+        #expect(try await reopened.endSession(mixed.session.id, at: now).projectedCards.isEmpty)
         for card in deck.notes.flatMap(\.cards) {
-            #expect(try await reopened.projection(of: card.id) == before[card.id])
+            let projected = try #require(try await reopened.projection(of: card.id))
+            if assessed.contains(card.id) {
+                let initial = try #require(before[card.id])
+                #expect(projected.scheduling.reps == initial.scheduling.reps + 1)
+                #expect(try await reopened.recalculate(card.id) == projected)
+            } else {
+                #expect(projected == before[card.id])
+            }
             #expect(try await reopened.reviewEvents(of: card.id) == history[card.id])
         }
         try reopened.close()
+    }
+
+    /// Every row of every table, to show that a file kept its data.
+    private static func contents(_ database: Database) throws -> [String: [[DatabaseValue]]] {
+        let tables = try String.fetchAll(database, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
+        return try Dictionary(
+            uniqueKeysWithValues: tables.map { table in
+                let rows = try Row.fetchAll(database, sql: "SELECT * FROM \(table) ORDER BY rowid")
+                return (table, rows.map { Array($0.databaseValues) })
+            })
     }
 }

@@ -14,6 +14,42 @@ struct ExerciseEventTests {
         #expect(event.attempt.cardID.direction == .reverse)
         #expect(event.answeredAt == Date(milliseconds: 123_457))
         #expect(event.version == 1)
+        #expect(event.grade == .hard)
+        #expect(event.schedulingObservation?.cardID == prompt.cardID)
+        #expect(event.schedulingObservation?.position.answeredAt == Date(milliseconds: 123_457))
+    }
+
+    @Test(arguments: [
+        ("καλό βράδυ", "καλό βράδυ ", ExerciseGrade.good),
+        ("Τα λέμε!", "τα \t λέμε ", .good),
+        ("πώς;", "πω\u{301}ς;", .good),
+        ("Haus", "haus", .good),
+        ("σπουδάζω", "σπουδαζω", .hard),
+        ("ωραία", "ωραια", .hard),
+        ("έτσι κι έτσι", "έτσι και έτσι", .hard),
+        ("το τηλέφωνο", "το τιλέφονο", .hard),
+        ("το μουσείο", "το μουσιο", .hard),
+        ("καληνύχτα", "Κάλι νιχτα", .again),
+        ("μελετάω", "μαθαίνω ", .again),
+        ("το ράφι", "το ", .again),
+        ("24/7", "24/7", .good),
+        ("Καλώς ήρθες/ήρθατε", "Καλώς ήρθες", .again),
+    ])
+    func writingGradesNormalizedText(_ expected: String, _ response: String, _ grade: ExerciseGrade) {
+        #expect(WritingExercise().grade(expected: expected, response: response) == grade)
+    }
+
+    /// The limit is one typo, or one per five letters of the expected answer. A slash term allows none.
+    @Test(arguments: [
+        ("ja", "na", ExerciseGrade.hard),
+        ("butterfly", "buterfly", .hard),
+        ("butterfly", "buterfli", .again),
+        ("strawberry", "strawbary", .hard),
+        ("strawberry", "strawbari", .again),
+        ("24/7", "24/6", .again),
+    ])
+    func writingTypoLimitBoundaries(_ expected: String, _ response: String, _ grade: ExerciseGrade) {
+        #expect(WritingExercise().grade(expected: expected, response: response) == grade)
     }
 
     // Byte-level retry identity is a storage concern: see `ExerciseEventPayloadTests`.
@@ -28,5 +64,7 @@ struct ExerciseEventTests {
         let card = Card.ID(noteID: note.id, direction: .forward)
         let prompt = try #require(choice.prompt(for: card, in: [note, other], using: &random))
         #expect(ExerciseAttempt(prompt: .pickOne(prompt), response: .pickOne(UUID())) == nil)
+        #expect(ExerciseAttempt(prompt: .pickOne(prompt), response: .pickOne(note.id))?.grade == .good)
+        #expect(ExerciseAttempt(prompt: .pickOne(prompt), response: .pickOne(other.id))?.grade == .again)
     }
 }

@@ -8,8 +8,8 @@ An Anki-inspired language-learning app for mastering vocabulary, collocations, a
 ## What works today
 
 - **Decks:** starter lessons on first launch, browsable word lists with audio, transcription, and images, and text-only import of `.apkg` decks from Files.
-- **Flashcards:** reveal, then rate (Again, Hard, Good, Easy); scheduling uses FSRS-6.
-- **Mixed practice:** each note gets a frozen exercise — flashcard, Writing, Pick-one, or Match pairs — with feedback after the answer is saved and light haptics for right and wrong answers.
+- **Flashcards:** reveal, then choose Again, Hard, or Good; scheduling uses FSRS-6.
+- **Mixed practice:** each note gets a frozen exercise — flashcard, Writing, Pick-one, or Match pairs — with feedback after saving. Writing and Pick-one affect FSRS scheduling; Match pairs does not.
 - **Look:** warm paper surfaces with Liquid Glass controls, in light and dark mode.
 
 How each flow behaves is described in [learning use cases](docs/learning_usecases.md).

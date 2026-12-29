@@ -46,7 +46,9 @@ struct RoundLimitTests {
         let next = try await store.openSession(UUID(), deck: deck.id, mode: mode, at: now)
         #expect(next.queue.count == 22)
         if mode == .mixed {
-            #expect(next.queue == opened.queue)
+            // Writing rates reverse only. A selected forward card stays due; a selected reverse card does not.
+            let stillDue = Set(opened.queue.filter { $0.direction == .forward })
+            #expect(Set(next.queue).intersection(opened.queue) == stillDue)
         }
     }
 

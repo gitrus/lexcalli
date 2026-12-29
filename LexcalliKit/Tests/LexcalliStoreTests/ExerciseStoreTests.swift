@@ -47,25 +47,139 @@ struct ExerciseStoreTests {
     }
 
     @Test(arguments: StoreKind.allCases)
-    func exerciseRetryFeedbackHistoryAndNoScheduling(_ kind: StoreKind) async throws {
+    func exerciseRetrySchedulesOnlyTheAssessedDirectionOnce(_ kind: StoreKind) async throws {
         let store = try kind.make()
         try await unlock(store)
         let opened = try await store.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
-        let target = try #require(opened.queue.first)
+        let target = try #require(opened.queue.first { $0.direction == .forward })
         let note = try #require(deck.notes.first { $0.id == target.noteID })
-        let before = try await store.projection(of: Card.ID(noteID: note.id, direction: .reverse))
+        let forwardBefore = try await store.projection(of: target)
         let event = try writing(opened.session, note: note)
+        let reverse = event.attempt.cardID
+        let before = try #require(try await store.projection(of: reverse))
         #expect(try await store.record(event) == .recorded)
         #expect(try await store.record(event) == .alreadyRecorded)
         let retry = try await store.openSession(opened.session.id, deck: deck.id, mode: .mixed, at: now)
         #expect(!retry.queue.contains { $0.noteID == note.id })
-        _ = try await store.endSession(opened.session.id, at: now)
+        #expect(try await store.projection(of: reverse) == before)
+        let report = try await store.endSession(opened.session.id, at: now)
+        #expect(report.projectedCards == [reverse])
         #expect(try await store.record(event) == .alreadyRecorded)
         #expect(try await store.exerciseEvents(in: opened.session.id) == [event])
-        #expect(try await store.projection(of: event.attempt.cardID) == before)
-        #expect(try await store.reviewEvents(of: event.attempt.cardID).isEmpty)
-        let conflict = try writing(opened.session, note: note, key: event.id, response: "different")
+        let projected = try #require(try await store.projection(of: reverse))
+        #expect(projected.scheduling.reps == before.scheduling.reps + 1)
+        #expect(try await store.projection(of: target) == forwardBefore)
+        #expect(try await store.reviewEvents(of: reverse).isEmpty)
+        #expect(try await store.recalculate(reverse) == projected)
+        #expect(try await store.endSession(opened.session.id, at: now).projectedCards.isEmpty)
+        let conflict = ExerciseEvent(
+            idempotencyKey: event.id, sessionID: event.sessionID, answeredAt: event.answeredAt,
+            attempt: event.attempt, grade: event.grade == .good ? .hard : .good)
         await #expect(throws: ReviewStoreError.idempotencyConflict(event.id)) { _ = try await store.record(conflict) }
+        let next = try await store.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
+        #expect(next.queue.contains(target))
+    }
+
+    @Test(arguments: StoreKind.allCases)
+    func lateExerciseTriggersRepairAcrossBothLogs(_ kind: StoreKind) async throws {
+        let store = try kind.make()
+        try await unlock(store)
+        let note = deck.notes[0]
+        let card = Card.ID(noteID: note.id, direction: .reverse)
+        let flash = try await store.openSession(UUID(), deck: deck.id, at: now)
+        let review = CardReviewEvent(
+            idempotencyKey: UUID(uuidString: "F0000000-0000-0000-0000-000000000001")!,
+            sessionID: flash.session.id, cardID: card, rating: .easy, answeredAt: now)
+        _ = try await store.record(review)
+        _ = try await store.endSession(flash.session.id, at: now)
+        let checkpoint = try #require(try await store.projection(of: card))
+
+        let mixed = try await store.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
+        let early = try writing(
+            mixed.session, note: note, key: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!)
+        _ = try await store.record(early)
+        #expect(try await store.endSession(mixed.session.id, at: now).needsRecalculation == [card])
+        #expect(try await store.projection(of: card) == checkpoint)
+
+        let next = try await store.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
+        #expect(next.recovered.needsRecalculation == [card])
+        let earlyObservation = try #require(early.schedulingObservation)
+        let observations = [SchedulingObservation(review), earlyObservation]
+        let expected = try Projector().rebuild(cardID: card, baseline: checkpoint.baseline, observations: observations)
+        let rebuilt = try await store.recalculate(card)
+        #expect(rebuilt == expected)
+        #expect(rebuilt.checkpoint?.position == review.position)
+        #expect(rebuilt.checkpoint?.eventCount == 2)
+        #expect(try await store.reviewEvents(of: card) == [review])
+        #expect(try await store.openSession(next.session.id, deck: deck.id, mode: .mixed, at: now).recovered == .init())
+    }
+
+    @Test(arguments: StoreKind.allCases)
+    func lateCardReviewAfterExerciseNeedsRepair(_ kind: StoreKind) async throws {
+        let store = try kind.make()
+        try await unlock(store)
+        let card = Card.ID(noteID: deck.notes[0].id, direction: .reverse)
+        let mixed = try await store.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
+        let exercise = try writing(mixed.session, note: deck.notes[0])
+        _ = try await store.record(exercise)
+        #expect(try await store.endSession(mixed.session.id, at: now).projectedCards == [card])
+        let checkpoint = try #require(try await store.projection(of: card))
+
+        let flash = try await store.openSession(UUID(), deck: deck.id, at: now)
+        let late = CardReviewEvent(
+            sessionID: flash.session.id, cardID: card, rating: .again, answeredAt: now.addingTimeInterval(-60))
+        _ = try await store.record(late)
+        #expect(try await store.endSession(flash.session.id, at: now).needsRecalculation == [card])
+        #expect(try await store.projection(of: card) == checkpoint)
+
+        let observations = [SchedulingObservation(late), try #require(exercise.schedulingObservation)]
+        let expected = try Projector().rebuild(cardID: card, baseline: checkpoint.baseline, observations: observations)
+        #expect(try await store.recalculate(card) == expected)
+        #expect(expected.checkpoint?.eventCount == 2)
+        #expect(try await store.openSession(UUID(), deck: deck.id, at: now).recovered == .init())
+    }
+
+    @Test(arguments: StoreKind.allCases)
+    func interleavedLogsMatchRebuildAtEveryCheckpoint(_ kind: StoreKind) async throws {
+        enum Answer {
+            case flashcard(Rating)
+            case writing(String)
+        }
+        let store = try kind.make()
+        try await unlock(store)
+        let note = deck.notes[0]
+        let card = Card.ID(noteID: note.id, direction: .reverse)
+        let baseline = try #require(try await store.projection(of: card)).baseline
+        let prompt = try #require(WritingExercise().prompt(for: note))
+        // Days two and four each have two answers in the same millisecond, with either log first.
+        let answers: [(day: Double, answer: Answer)] = [
+            (1, .flashcard(.good)), (2, .writing("λεξη")), (2, .flashcard(.easy)), (4, .flashcard(.hard)),
+            (4, .writing("λέξη")), (9, .writing("δέντρο")), (10, .flashcard(.good)),
+        ]
+        var observations: [SchedulingObservation] = []
+        for (index, step) in answers.enumerated() {
+            let date = now.addingTimeInterval(step.day * 86_400)
+            let key = try #require(UUID(uuidString: "00000000-0000-0000-0000-00000000000\(index)"))
+            let session = try await store.openSession(UUID(), deck: deck.id, mode: .mixed, at: date).session
+            switch step.answer {
+            case .flashcard(let rating):
+                let event = CardReviewEvent(
+                    idempotencyKey: key, sessionID: session.id, cardID: card, rating: rating, answeredAt: date)
+                _ = try await store.record(event)
+                observations.append(SchedulingObservation(event))
+            case .writing(let response):
+                let event = ExerciseEvent(
+                    idempotencyKey: key, sessionID: session.id, answeredAt: date,
+                    attempt: .writing(prompt: prompt, response: response))
+                _ = try await store.record(event)
+                observations.append(try #require(event.schedulingObservation))
+            }
+            #expect(try await store.endSession(session.id, at: date).projectedCards == [card])
+            let rebuilt = try Projector().rebuild(
+                cardID: card, baseline: baseline, observations: observations.reversed())
+            #expect(try await store.projection(of: card) == rebuilt, "after answer \(index)")
+            #expect(rebuilt.checkpoint?.eventCount == index + 1)
+        }
     }
 
     @Test(arguments: StoreKind.allCases)
@@ -165,6 +279,9 @@ struct ExerciseStoreTests {
             attempt: .matchPairs(prompt: withForeign, pairing: [card.noteID: card.noteID, foreign.id: foreign.id]))
         await #expect(throws: ReviewStoreError.invalidExercise(invalid.id)) { _ = try await store.record(invalid) }
         #expect(try await store.exerciseEvents(in: opened.session.id) == [event])
+        #expect(event.grade == nil)
+        #expect(try await store.endSession(opened.session.id, at: now).projectedCards.isEmpty)
+        #expect(try await store.projection(of: card) == before)
     }
 
     @Test(arguments: StoreKind.allCases)
@@ -179,7 +296,8 @@ struct ExerciseStoreTests {
         #expect(try await store.record(review) == .alreadyRecorded)
         let exercise = try writing(opened.session, note: deck.notes[0], key: review.id)
         await #expect(throws: ReviewStoreError.idempotencyConflict(review.id)) { _ = try await store.record(exercise) }
-        let savedExercise = try writing(opened.session, note: deck.notes[1])
+        let otherNote = try #require(deck.notes.first { $0.id != card.noteID })
+        let savedExercise = try writing(opened.session, note: otherNote)
         _ = try await store.record(savedExercise)
         let collision = CardReviewEvent(
             idempotencyKey: savedExercise.id, sessionID: opened.session.id, cardID: card, rating: .easy, answeredAt: now

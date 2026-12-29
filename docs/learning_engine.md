@@ -8,8 +8,6 @@ Keep content, observable practice, and knowledge/scheduling distinct.
 
 This document covers the rules behind practice. What the learner sees and does is described in [learning use cases](learning_usecases.md).
 
-**Target design.** Exercise grades and their FSRS effects below are agreed behaviour, not implemented yet.
-
 ## Exercise handling
 
 Exercise terms are defined in the [glossary](glossary.md#practice). The engine handles them through:
@@ -37,16 +35,16 @@ These are intended interaction types, not promises that each provides an equival
 
 Both modes study the same ordered queue of due notes, one card per note, prepared when the session opens (see [data management](data_management.md#reviews)).
 
-Each round includes at most 22 notes in either mode. Saved answers count toward that limit when the same open session is retried. Other due notes remain due for a later round.
+Each round includes at most 22 notes in either mode. The queue takes the earliest due card for each note. When opening the same session again, saved answers count toward the limit and exclude their notes. Other due notes remain eligible for a later round.
 
 - **Flashcards:** every item is a flashcard. Each answer is a card review and affects scheduling.
 - **Mixed:** when the session opens, the engine freezes one exercise per note, chosen uniformly among the exercise types eligible for that card: flashcard, Writing, Pick-one, or Match pairs. A card with no other eligible type gets a flashcard. The frozen exercise stays the same for the item's whole presentation, including save retries. A session reopened after termination draws again for the notes not yet answered.
 
 Mixed is available once the deck has at least one durably saved card review. Availability doesn't depend on projection or session completion, and it survives relaunch.
 
-Flashcards record card reviews. Writing, Pick-one, and Match pairs record exercise attempts in their own log, never copies in the card review log. In the target design, Writing and Pick-one also carry a frozen grade that affects the target card's scheduling; Match pairs carries no grade and has no scheduling effect (see [Exercise grades](#exercise-grades-target-design)).
+Flashcards record card reviews. Writing, Pick-one, and Match pairs record exercise attempts in their own log. Writing and Pick-one store a frozen grade that affects the assessed card's schedule. Match pairs has no scheduling effect (see [Exercise grades](#exercise-grades)).
 
-An exercise answer is saved before its result is revealed. A failed save keeps the original pending event, so a retry resends the same idempotency key and never records a second attempt.
+An exercise answer is saved before its result is revealed. A failed save keeps the original event, so a retry resends the same idempotency key and never earns extra credit. A new answer in a later round is a new attempt.
 
 ## Exercise types
 
@@ -74,34 +72,34 @@ The first exercise that works with several cards at once. What the learner sees 
 ### Writing
 
 - Always asks for the term, so it assesses the reverse card even when the queue picked the forward one: it shows the meaning, and the learner types the term. Terms can be phrases, for example *πώς σε λένε;*.
-- Comparison shows differences independently of the [exercise grade](#exercise-grades-target-design).
+- Comparison shows differences independently of the [exercise grade](#exercise-grades).
 - Leading and trailing whitespace is ignored on both sides of the comparison; internal whitespace still matters. Equivalent Unicode characters match (including the Greek question mark and semicolon). Within the trimmed text, accent-only and case-only differences remain visible, since both can matter (*πώς* versus *πως*, German *Haus* versus *haus*). Unicode case folding also treats final/medial Greek sigma as a soft difference.
 - The exercise review event retains the original, untrimmed typed text and prompt/expected-answer snapshots. Whitespace-only submissions are rejected.
 
-### Exercise grades (target design)
+### Exercise grades
 
 Each exercise type declares its grading rule. The grade is computed once when the answer is recorded and frozen in the exercise event. It can be Again, Hard, or Good, never Easy. Replay uses the stored grade; changing a grading rule does not re-grade history.
 
 | Exercise | Good | Hard | Again |
 | --- | --- | --- | --- |
-| Writing | Matches the expected answer after normalization | Equal after stripping accents too, or a small typo: edit distance ≤ max(1, ⌊length/5⌋) on the accent-stripped normalized text | Anything else |
+| Writing | Matches the expected answer after normalization | Equal after stripping accents too, or a small typo: edit distance ≤ max(1, ⌊expected length/5⌋) after stripping accents | Anything else |
 | Pick-one | Correct option selected | — | Wrong option selected |
 | Match pairs | — | — | — |
 
-- **Writing normalization:** trim leading and trailing whitespace, collapse internal whitespace, compare case-insensitively, and ignore trailing `! . ? ; ,`. Test for Good before stripping accents or allowing typos for Hard. This grading rule is separate from the visible comparison, which still shows differences.
-- **Alternatives:** `/` alternatives in expected Writing answers, such as `Καλώς ήρθες/ήρθατε`, are out of scope and remain Again. Supporting them is a follow-up.
+- **Writing normalization:** treat canonically equivalent Unicode as equal, trim leading and trailing whitespace, collapse internal whitespace, compare case-insensitively, and ignore trailing `! . ? ; ,`. Test for Good before stripping accents or allowing typos for Hard. The visible comparison still shows differences.
+- **Slashes:** a full match still earns Good (for example `24/7`). Writing does not split alternatives on `/`: typing only `Καλώς ήρθες` for `Καλώς ήρθες/ήρθατε` earns Again.
 - **Empty input:** whitespace-only Writing submissions are rejected before recording, not graded.
-- **No rating:** Match pairs stays in the exercise log only and produces no scheduling observation. Events recorded before schema v3 also remain ungraded, with no backfill.
+- **No rating:** Match pairs stays in the exercise log only and produces no scheduling observation. Events recorded before schema v5 also remain ungraded, with no backfill.
 - **UI and export:** showing or overriding a grade, and exporting exercise grades to Anki, are separate work; this design does not add them.
 
 ## Multi-card behavior
 
-Only the target card identified by the exercise is rated, never a distractor or companion. Writing rates the reverse card it assesses, even when the queue selected the forward card. Pick-one rates its target in the shown direction. Match pairs rates no card, including its target.
+Only the target card identified by the exercise is rated, never a distractor or companion. Writing rates the reverse card it assesses, even when the queue selected the forward card. In that case the forward card stays due. Pick-one rates its target in the shown direction. Match pairs rates no card, including its target.
 
 ## Validation and observations
 
 - Each exercise type needs defined expected answers and validation behavior.
-- Writing uses the [agreed grading rule](#exercise-grades-target-design). Acceptable variants for future typing and sentence exercises still need an explicit policy.
+- Writing uses the [grading rule](#exercise-grades). Acceptable variants for future typing and sentence exercises still need an explicit policy.
 - Hints, revealed answers, and response modality can affect the strength of knowledge evidence.
 
 ## Review logs
@@ -115,7 +113,7 @@ The projector takes scheduling observations from card events and graded exercise
 - Each card has its own Anki-compatible scheduling state, derived from its baseline and one ordered stream of scheduling observations from both logs.
 - A scheduling observation carries the card, rating, and `ReviewPosition`: answer time in whole milliseconds, then the event's UUID idempotency key. This order applies across both logs, not separately within each one.
 - Projection is a deterministic fold. The same baseline and events give the same state on every device, regardless of arrival order. Projecting from a checkpoint must equal a full rebuild; earlier arrivals are handled through the existing out-of-order repair flow, not appended after newer observations.
-- The exercise type owns the grading rule, but the recorded event owns the historical grade. Replay never recomputes it. Events recorded before v3 remain ungraded and never acquire scheduling credit retroactively.
+- The exercise type owns the grading rule, but the recorded event owns the historical grade. Replay never recomputes it. Events recorded before v5 remain ungraded and never acquire scheduling credit retroactively.
 - Scheduling uses FSRS-6 through the [swift-fsrs](https://github.com/open-spaced-repetition/swift-fsrs) package rather than our own implementation. The package is pinned to a commit on `main`, because its latest tag is FSRS-5, and the FSRS-6 weights are passed explicitly (domain `SchedulerDefaults`). Rating (1–4) and card state (0–3) values keep Anki's numbering; compatibility tests guard this.
 
 

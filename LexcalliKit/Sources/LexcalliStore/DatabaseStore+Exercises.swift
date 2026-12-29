@@ -39,11 +39,11 @@ extension DatabaseStore {
             if try CardReviewEventRecord.exists(db, key: event.id) {
                 throw ReviewStoreError.idempotencyConflict(event.id)
             }
-            if let saved = try Data.fetchOne(
-                db, sql: "SELECT payload FROM exercise_event WHERE idempotency_key = ?",
+            if let saved = try Row.fetchOne(
+                db, sql: "SELECT payload, grade FROM exercise_event WHERE idempotency_key = ?",
                 arguments: [event.id])
             {
-                guard saved == payload else {
+                guard (saved["payload"] as Data) == payload, (saved["grade"] as Int?) == event.grade?.rawValue else {
                     throw ReviewStoreError.idempotencyConflict(event.id)
                 }
                 return .alreadyRecorded
@@ -71,12 +71,12 @@ extension DatabaseStore {
             try db.execute(
                 sql: """
                     INSERT INTO exercise_event
-                    (idempotency_key, practice_session_id, note_id, direction, answered_at, payload)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    (idempotency_key, practice_session_id, note_id, direction, answered_at, payload, grade)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     event.id, event.sessionID, event.attempt.cardID.noteID, event.attempt.cardID.direction.rawValue,
-                    event.answeredAt.milliseconds, payload,
+                    event.answeredAt.milliseconds, payload, event.grade?.rawValue,
                 ])
             return .recorded
         }
@@ -84,13 +84,22 @@ extension DatabaseStore {
 
     public func exerciseEvents(in session: PracticeSession.ID) async throws -> [ExerciseEvent] {
         try await writer.read { db in
-            try Data.fetchAll(
+            try Row.fetchAll(
                 db,
-                sql:
-                    "SELECT payload FROM exercise_event WHERE practice_session_id = ? ORDER BY answered_at, idempotency_key",
+                sql: """
+                    SELECT payload, grade FROM exercise_event WHERE practice_session_id = ?
+                    ORDER BY answered_at, idempotency_key
+                    """,
                 arguments: [session]
-            )
-            .map(ExerciseEventPayload.event(from:))
+            ).map { row in
+                let grade = try (row["grade"] as Int?).map { raw in
+                    guard let grade = ExerciseGrade(rawValue: raw) else {
+                        throw StoreError.corruptRow("exercise_event")
+                    }
+                    return grade
+                }
+                return try ExerciseEventPayload.event(from: row["payload"], grade: grade)
+            }
         }
     }
 }
