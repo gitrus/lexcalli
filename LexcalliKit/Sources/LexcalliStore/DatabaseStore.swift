@@ -5,25 +5,31 @@ import Synchronization
 
 /// GRDB implementation of the store protocols. Each command is one synchronous write transaction on GRDB's queue,
 /// so state and checkpoint are saved atomically and no transaction spans an `await`.
-public final class DatabaseStore: DeckStore, ReviewStore {
+public final class DatabaseStore: DeckStore, ReviewStore, PracticeMixStore {
     let writer: any DatabaseWriter
     let projector: Projector
+    public let mixConfiguration: PracticeMixConfiguration
     private let observationQueue = DispatchQueue(label: "dev.gitrus.lexcalli.store-observation")
     private let observations = Mutex(0)
 
-    init(writer: any DatabaseWriter, projector: Projector = Projector()) {
+    init(
+        writer: any DatabaseWriter, projector: Projector = Projector(), mixConfiguration: PracticeMixConfiguration
+    ) {
         self.writer = writer
         self.projector = projector
+        self.mixConfiguration = mixConfiguration
     }
 
     /// For previews and tests; `decks` are saved before it returns.
-    public static func inMemory(decks: [Deck] = [], at date: Date = .now) throws -> DatabaseStore {
+    public static func inMemory(
+        decks: [Deck] = [], at date: Date = .now, mixConfiguration: PracticeMixConfiguration = .init()
+    ) throws -> DatabaseStore {
         let queue = try DatabaseQueue(configuration: configuration)
         try DatabaseMigrator.lexcalli.migrate(queue)
         try queue.write { db in
             for deck in decks { try save(deck, at: date, db) }
         }
-        return DatabaseStore(writer: queue)
+        return DatabaseStore(writer: queue, mixConfiguration: mixConfiguration)
     }
 
     static var configuration: Configuration {

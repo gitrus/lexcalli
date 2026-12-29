@@ -172,4 +172,26 @@ struct PracticeRunTests {
         let extra = run.answer(.good, at: now)
         #expect(extra == nil)
     }
+
+    @Test func endedSessionTakesNoNewAnswers() {
+        var run = run
+        run.end(at: now)
+        run.end(at: now.addingTimeInterval(1))
+        #expect(run.session.endedAt == now)
+        #expect(!run.hasLostAnswer)
+
+        let late = run.answer(.good, at: now)
+        #expect(late == nil)
+        #expect(run.pending == nil)
+    }
+
+    @Test func endingBeforeTheAnswerIsSavedReportsItLost() {
+        var run = run
+        _ = run.answer(.good, at: now)
+        #expect(!run.hasLostAnswer)
+
+        run.end(at: now)
+        #expect(run.hasLostAnswer)
+        #expect(run.answeredCount == 0)
+    }
 }

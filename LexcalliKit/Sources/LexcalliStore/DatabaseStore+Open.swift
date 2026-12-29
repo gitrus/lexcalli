@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import LexcalliCore
 
 public enum StoreOpenError: Error, Hashable, Sendable {
     /// The database is unchanged; the pre-migration snapshot is kept.
@@ -12,8 +13,8 @@ public enum StoreOpenError: Error, Hashable, Sendable {
 extension DatabaseStore {
     /// Opens in WAL mode and migrates. An existing database is never migrated in place: a copy is migrated, then
     /// swapped in with one rename, so any failure or termination leaves the old or the fully migrated database.
-    public static func open(at url: URL) throws -> DatabaseStore {
-        try open(at: url, migrator: .lexcalli)
+    public static func open(at url: URL, mixConfiguration: PracticeMixConfiguration = .init()) throws -> DatabaseStore {
+        try open(at: url, migrator: .lexcalli, mixConfiguration: mixConfiguration)
     }
 
     public static func snapshotURL(for url: URL) -> URL {
@@ -24,7 +25,9 @@ extension DatabaseStore {
         url.deletingPathExtension().appendingPathExtension("migrating.sqlite")
     }
 
-    static func open(at url: URL, migrator: DatabaseMigrator) throws -> DatabaseStore {
+    static func open(
+        at url: URL, migrator: DatabaseMigrator, mixConfiguration: PracticeMixConfiguration = .init()
+    ) throws -> DatabaseStore {
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Left by an interrupted migration; the database itself is untouched.
@@ -42,10 +45,10 @@ extension DatabaseStore {
             try pool.close()
             throw StoreOpenError.newerSchema
         }
-        guard !isComplete else { return DatabaseStore(writer: pool) }
+        guard !isComplete else { return DatabaseStore(writer: pool, mixConfiguration: mixConfiguration) }
         guard !applied.isEmpty else {
             try migrator.migrate(pool)
-            return DatabaseStore(writer: pool)
+            return DatabaseStore(writer: pool, mixConfiguration: mixConfiguration)
         }
 
         let snapshot = snapshotURL(for: url)
@@ -71,7 +74,8 @@ extension DatabaseStore {
 
         try swap(migrating, into: url)
         return DatabaseStore(
-            writer: try DatabasePool(path: url.path(percentEncoded: false), configuration: configuration))
+            writer: try DatabasePool(path: url.path(percentEncoded: false), configuration: configuration),
+            mixConfiguration: mixConfiguration)
     }
 
     private static func backup(_ pool: DatabasePool, to url: URL) throws {

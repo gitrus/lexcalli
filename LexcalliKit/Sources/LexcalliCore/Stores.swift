@@ -64,16 +64,38 @@ public protocol DeckStore: Sendable {
     func setArchived(_ isArchived: Bool, deck: Deck.ID) async throws
 }
 
+/// A queued card and its source deck, without a prompt or learner input.
+public struct SessionQueueItem: Hashable, Sendable {
+    public let cardID: Card.ID
+    public let deckID: Deck.ID
+    public let exercisesUnlocked: Bool
+
+    public init(cardID: Card.ID, deckID: Deck.ID, exercisesUnlocked: Bool) {
+        self.cardID = cardID
+        self.deckID = deckID
+        self.exercisesUnlocked = exercisesUnlocked
+    }
+}
+
 public struct OpenedSession: Hashable, Sendable {
     public let session: PracticeSession
-    public let queue: [Card.ID]
+    public let items: [SessionQueueItem]
+    public var queue: [Card.ID] { items.map(\.cardID) }
     /// Recovery of unfinished sessions and ended history still awaiting recalculation.
     public let recovered: ProjectionReport
 
-    public init(session: PracticeSession, queue: [Card.ID], recovered: ProjectionReport) {
+    public init(session: PracticeSession, items: [SessionQueueItem], recovered: ProjectionReport) {
         self.session = session
-        self.queue = queue
+        self.items = items
         self.recovered = recovered
+    }
+
+    public init(session: PracticeSession, deck: Deck.ID, queue: [Card.ID], recovered: ProjectionReport) {
+        self.init(
+            session: session,
+            items: queue.map {
+                SessionQueueItem(cardID: $0, deckID: deck, exercisesUnlocked: session.mode == .mixed)
+            }, recovered: recovered)
     }
 }
 
@@ -138,6 +160,7 @@ public enum ReviewStoreError: Error, Hashable, Sendable {
     case incompatibleSession(PracticeSession.ID)
     case mixedLocked(Deck.ID)
     case invalidExercise(UUID)
+    case mixItemAlreadyAnswered(Card.ID)
 }
 
 /// Recording only appends; ending a session, or opening the next one, projects events into scheduling.

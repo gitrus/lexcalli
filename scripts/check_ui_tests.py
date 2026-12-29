@@ -7,6 +7,7 @@ import sys
 
 REQUIRED_TESTS = (
     "StudyJourneyUITests/testFlashcardStudyUnlocksMixedAndSurvivesRelaunch()",
+    "StudyJourneyUITests/testCreatesRenamesAndReopensMix()",
     "MixedExerciseUITests/testWritingRetryRetainsFinalFeedbackAndSurvivesRelaunch()",
     "MixedExerciseUITests/testWritingAtAccessibilitySizeKeepsConfirmationReachable()",
     "MixedExerciseUITests/testPickOneSelectionStaysPrivateAndRetryShowsWrongAnswerFeedback()",

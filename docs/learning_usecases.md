@@ -61,6 +61,7 @@ The learner connects every item in one column with its partner in the other ([ru
 
 ## Session summary
 
+- If the session ended before the last answer was saved, the summary says that answer was lost; earlier answers are kept.
 - A Mixed summary counts completed exercises separately from flashcards reviewed.
 - It explains that exercise-only work can leave notes due, since exercises don't affect scheduling yet ([relationship to FSRS](learning_engine.md#relationship-to-fsrs)).
 

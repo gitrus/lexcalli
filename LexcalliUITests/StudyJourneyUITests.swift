@@ -19,7 +19,7 @@ final class StudyJourneyUITests: XCTestCase {
         XCTAssertTrue(germanFlashcards.waitForExistence(timeout: 10))
         XCTAssertTrue(germanFlashcards.isEnabled)
         XCTAssertFalse(germanMixed.isEnabled)
-        XCTAssertTrue(app.staticTexts["Complete a flashcard review to unlock Mixed."].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Complete a flashcard review to unlock Exercises."].firstMatch.exists)
         attachScreenshot("Practice before first review", app)
 
         // This deck has no recorded audio, so the speaker uses the system read-aloud voice; pressing it never flips.
@@ -99,6 +99,63 @@ final class StudyJourneyUITests: XCTestCase {
         XCTAssertEqual(after.reverse, before.reverse)
     }
 
+    func testCreatesRenamesAndReopensMix() {
+        var app = launch()
+        let create = app.buttons["Create Mix"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        let toolbarCreate = app.navigationBars["Practice"].buttons["practice.createMix"]
+        XCTAssertFalse(toolbarCreate.exists)
+        create.tap()
+        let name = app.textFields["Mix name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Travel")
+        let members = app.switches.matching(NSPredicate(format: "identifier BEGINSWITH %@", "mix.member."))
+        XCTAssertTrue(members.element(boundBy: 1).waitForExistence(timeout: 5))
+        for index in 0..<2 {
+            let member = members.element(boundBy: index)
+            member.switches.firstMatch.tap()
+            XCTAssertEqual(member.value as? String, "1")
+        }
+        let save = app.navigationBars.buttons["Save"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        let edit = app.buttons["Edit Travel"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        let deckCount = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "2 decks")).firstMatch
+        XCTAssertTrue(deckCount.exists)
+        XCTAssertTrue(toolbarCreate.waitForExistence(timeout: 5))
+        toolbarCreate.tap()
+        let cancel = app.navigationBars["Create Mix"].buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+
+        archiveDeck("Japanese Nature", in: app)
+        show("Practice", in: app)
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(members.count, 1)
+        XCTAssertTrue(app.staticTexts["Archived decks stay in this Mix."].exists)
+        XCTAssertFalse(save.isEnabled)
+        name.tap()
+        name.typeText(" Words")
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(app.buttons["Exercises — Travel Words"].waitForExistence(timeout: 5))
+        XCTAssertTrue(deckCount.exists)
+
+        app.terminate()
+        app = launch()
+        let exercises = app.buttons["Exercises — Travel Words"]
+        XCTAssertTrue(exercises.waitForExistence(timeout: 10))
+        exercises.tap()
+        XCTAssertTrue(app.staticTexts["Nothing Due"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Practice"].waitForExistence(timeout: 5))
+    }
+
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment = ["LEXCALLI_LIBRARY": library, "LEXCALLI_SEED_SAMPLES": "1"]
@@ -113,6 +170,17 @@ final class StudyJourneyUITests: XCTestCase {
         let row = app.buttons[section]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
+    }
+
+    private func archiveDeck(_ name: String, in app: XCUIApplication) {
+        show("Decks", in: app)
+        let deck = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        XCTAssertTrue(deck.waitForExistence(timeout: 5))
+        deck.press(forDuration: 1)
+        let archive = app.buttons["Archive"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        archive.tap()
+        XCTAssertTrue(app.buttons["decks.archived"].waitForExistence(timeout: 5))
     }
 
     private func tap(containing label: String, in app: XCUIApplication) {

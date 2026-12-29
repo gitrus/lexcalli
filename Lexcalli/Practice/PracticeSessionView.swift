@@ -2,13 +2,17 @@ import LexcalliCore
 import SwiftUI
 
 struct PracticeSessionView: View {
-    let deckID: Deck.ID
+    let source: PracticeSource
     /// Shown until the deck loads.
     let name: String
     let mode: PracticeMode
 
     init(deckID: Deck.ID, name: String, mode: PracticeMode = .flashcards) {
-        self.deckID = deckID
+        self.init(source: .deck(deckID), name: name, mode: mode)
+    }
+
+    init(source: PracticeSource, name: String, mode: PracticeMode) {
+        self.source = source
         self.name = name
         self.mode = mode
     }
@@ -17,6 +21,8 @@ struct PracticeSessionView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.practice) private var configuration
     @State private var model: PracticeModel?
+    /// Try Again starts a new attempt, so the screen's task owns every open and leaving cancels it.
+    @State private var openAttempt = 0
     @State private var answerHapticTap = AnswerHapticTap()
 
     var body: some View {
@@ -46,23 +52,25 @@ struct PracticeSessionView: View {
         .navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // Leaves at once, unless the summary has repairs to offer; it's otherwise for sessions that run
-                // out of cards.
+                // Leaves at once, unless the summary has repairs to offer or a lost answer to report; it's
+                // otherwise for sessions that run out of cards.
                 Button("Finish", systemImage: "xmark") {
                     Task {
                         if let model, model.phase == .studying {
                             await model.finish()
-                            guard case .finished = model.phase, model.needsRepair.isEmpty, model.failure == nil
+                            guard case .finished = model.phase, model.needsRepair.isEmpty, model.failure == nil,
+                                !model.hasLostAnswer
                             else { return }
                         }
                         dismiss()
                     }
                 }
+                // Leaving while opening cancels it; the next open ends and projects a session already committed.
                 .disabled(model?.isSaving == true || model?.phase == .finishing)
             }
         }
-        .task {
-            if model == nil { model = PracticeModel(library: library, deckID: deckID, deckName: name, mode: mode) }
+        .task(id: openAttempt) {
+            if model == nil { model = PracticeModel(library: library, source: source, deckName: name, mode: mode) }
             await model?.open()
         }
     }
@@ -70,7 +78,7 @@ struct PracticeSessionView: View {
     @ViewBuilder
     private func content(_ model: PracticeModel) -> some View {
         switch model.phase {
-        case .opening:
+        case .notStarted, .opening:
             ProgressView()
         case .openFailed(let message):
             ContentUnavailableView {
@@ -78,7 +86,7 @@ struct PracticeSessionView: View {
             } description: {
                 Text(message)
             } actions: {
-                Button("Try Again") { Task { await model.open() } }
+                Button("Try Again") { openAttempt += 1 }
             }
         case .studying, .finishing:
             if let card = model.current {
@@ -111,23 +119,16 @@ struct PracticeSessionView: View {
             }
         case .finished(let reviewed):
             ContentUnavailableView {
-                if model.progress.total == 0 {
+                if model.hasLostAnswer {
+                    Label("Session Ended", systemImage: "exclamationmark.triangle")
+                } else if model.progress.total == 0 {
                     Label("Nothing Due", systemImage: "checkmark.circle")
                 } else {
                     Label("Session Complete", systemImage: "checkmark.seal")
                 }
             } description: {
-                if model.progress.total == 0 {
-                    Text("No cards in this deck are due now.")
-                } else if mode == .mixed {
-                    VStack {
-                        Text("Exercises completed: \(model.exercisesCompleted)")
-                        Text("Flashcards reviewed: \(reviewed)")
-                        Text("Exercises do not change scheduling yet. Some notes may still be due.")
-                    }
-                } else {
-                    Text("^[\(reviewed) card](inflect: true) reviewed.")
-                }
+                if model.hasLostAnswer { Text("Your last answer wasn't saved. Earlier answers are saved.") }
+                summary(model, reviewed: reviewed)
             } actions: {
                 Button {
                     dismiss()
@@ -137,6 +138,27 @@ struct PracticeSessionView: View {
                 .buttonStyle(.glassProminent)
                 .controlSize(.extraLarge)
             }
+        }
+    }
+
+    @ViewBuilder private func summary(_ model: PracticeModel, reviewed: Int) -> some View {
+        if model.progress.total == 0 {
+            switch source {
+            case .deck: Text("No cards in this deck are due now.")
+            case .mix:
+                Text("A deck needs \(library.mixes.mixConfiguration.minimumPerDeck) due cards to join a Mix.")
+                Text("You can still practice individual decks.")
+            }
+        } else if mode == .mixed {
+            VStack {
+                Text("Exercises completed: \(model.exercisesCompleted)")
+                Text("Flashcards reviewed: \(reviewed)")
+                if model.exercisesCompleted > 0 {
+                    Text("Exercises do not change scheduling yet. Some notes may still be due.")
+                }
+            }
+        } else {
+            Text("^[\(reviewed) card](inflect: true) reviewed.")
         }
     }
 }

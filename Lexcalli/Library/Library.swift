@@ -8,6 +8,7 @@ import SwiftUI
 nonisolated struct Library: Sendable {
     let decks: any DeckStore
     let reviews: any ReviewStore
+    let mixes: any PracticeMixStore
     let media: MediaLibrary
     let exerciseEngines: ExerciseEnginesByMode
     let deckFormats: [any DeckFileFormat]
@@ -15,7 +16,8 @@ nonisolated struct Library: Sendable {
     /// The one place dependencies are wired: the app launch, previews and UI tests all come through here, so tests
     /// exercise the production graph with only the launch's test hooks swapped in.
     static func compose(
-        store: some DeckStore & ReviewStore, media: MediaLibrary, launch: LaunchConfiguration = LaunchConfiguration(),
+        store: some DeckStore & ReviewStore & PracticeMixStore, media: MediaLibrary,
+        launch: LaunchConfiguration = LaunchConfiguration(),
         deckFormats: [any DeckFileFormat] = [ApkgDeckFormat()]
     ) -> Library {
         var reviews: any ReviewStore = store
@@ -27,7 +29,8 @@ nonisolated struct Library: Sendable {
             }
         #endif
         return Library(
-            decks: store, reviews: reviews, media: media, exerciseEngines: exerciseEngines, deckFormats: deckFormats)
+            decks: store, reviews: reviews, mixes: store, media: media, exerciseEngines: exerciseEngines,
+            deckFormats: deckFormats)
     }
 
     /// Fills an empty library as the launch asks; starter decks that fail to load never block opening.

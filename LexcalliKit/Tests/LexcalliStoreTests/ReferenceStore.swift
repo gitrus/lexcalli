@@ -42,7 +42,11 @@ final class ReferenceStore: TestableStore {
             guard let session = state.sessions[event.sessionID] else {
                 throw ReviewStoreError.unknownSession(event.sessionID)
             }
-            try event.validate(in: session, noteIDs: Set(state.decks[session.deckID]?.notes.map(\.id) ?? []))
+            guard case .deck(let deckID) = session.source else {
+                throw ReviewStoreError.incompatibleSession(session.id)
+            }
+            let notes = state.decks[deckID]?.notes ?? []
+            try event.validate(in: session, noteIDs: Set(notes.map(\.id)))
             state.exerciseEvents[event.id] = event
             return .recorded
         }
@@ -87,9 +91,9 @@ final class ReferenceStore: TestableStore {
             if let existing = state.sessions[id] {
                 // A retried open after a lost acknowledgement: same session, minus notes already answered.
                 guard existing.status == .open else { throw .sessionNotOpen(id) }
-                guard existing.deckID == deckID, existing.mode == mode else { throw .incompatibleSession(id) }
+                guard existing.source == .deck(deckID), existing.mode == mode else { throw .incompatibleSession(id) }
                 return OpenedSession(
-                    session: existing, queue: state.queue(for: existing, at: date),
+                    session: existing, deck: deckID, queue: state.queue(for: existing, deck: deckID, at: date),
                     recovered: ProjectionReport(needsRecalculation: state.pendingRepairs))
             }
             guard mode != .mixed || state.hasCardReviews(deck: deckID) else { throw .mixedLocked(deckID) }
@@ -104,7 +108,9 @@ final class ReferenceStore: TestableStore {
             state.notifyObservers()
             let session = PracticeSession(id: id, deckID: deckID, mode: mode, openedAt: date)
             state.sessions[id] = session
-            return OpenedSession(session: session, queue: state.queue(for: session, at: date), recovered: report)
+            return OpenedSession(
+                session: session, deck: deckID, queue: state.queue(for: session, deck: deckID, at: date),
+                recovered: report)
         }
     }
 
@@ -121,7 +127,8 @@ final class ReferenceStore: TestableStore {
             guard let session = state.sessions[sessionID] else { throw .unknownSession(sessionID) }
             guard session.status == .open else { throw .sessionNotOpen(sessionID) }
             guard state.projections[event.cardID] != nil else { throw .unknownCard(event.cardID) }
-            guard state.noteDecks[event.cardID.noteID] == session.deckID else {
+            guard case .deck(let deckID) = session.source else { throw .incompatibleSession(sessionID) }
+            guard state.noteDecks[event.cardID.noteID] == deckID else {
                 throw .cardNotInSessionDeck(event.cardID)
             }
             state.events[event.idempotencyKey] = event
@@ -228,7 +235,7 @@ private struct State: Sendable {
 
     func hasCardReviews(deck: Deck.ID) -> Bool {
         events.values.contains { event in
-            if let session = event.sessionID { return sessions[session]?.deckID == deck }
+            if let session = event.sessionID { return sessions[session]?.source == .deck(deck) }
             return noteDecks[event.cardID.noteID] == deck
         }
     }
@@ -242,12 +249,13 @@ private struct State: Sendable {
         }.sorted()
     }
 
-    func queue(for session: PracticeSession, at date: Date) -> [Card.ID] {
+    func queue(for session: PracticeSession, deck deckID: Deck.ID, at date: Date) -> [Card.ID] {
         let pending = Set(pendingRepairs)
         // One card per note per session.
         let answered = Set(events.values.filter { $0.sessionID == session.id }.map(\.cardID.noteID))
             .union(exerciseEvents.values.filter { $0.sessionID == session.id }.map(\.attempt.cardID.noteID))
-        let candidates = (decks[session.deckID]?.notes ?? []).flatMap(\.cards).compactMap { card in
+        let notes = decks[deckID]?.notes ?? []
+        let candidates = notes.flatMap(\.cards).compactMap { card in
             answered.contains(card.noteID) || pending.contains(card.id)
                 ? nil : projections[card.id].map { QueueCandidate(cardID: card.id, due: $0.scheduling.due) }
         }

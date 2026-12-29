@@ -299,9 +299,10 @@ final class MixedExerciseUITests: XCTestCase {
 
     private func startMixed(_ app: XCUIApplication) {
         XCTAssertTrue(app.buttons["Menu"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Decks"].waitForExistence(timeout: 10))
         let mixed = app.buttons["practice.mixed.\(fixtureID)"]
-        XCTAssertTrue(mixed.waitForExistence(timeout: 10))
         for _ in 0..<4 where !mixed.isHittable { app.swipeUp() }
+        XCTAssertTrue(mixed.isHittable, mixed.debugDescription)
         mixed.tap()
     }
 

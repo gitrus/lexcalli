@@ -4,6 +4,7 @@ import SwiftUI
 /// for example `.environment(\.practice.controlSpacing, 16)`.
 nonisolated struct PracticeConfiguration: Equatable {
     var controlSpacing: CGFloat = 12
+    var modeIconSpacing: CGFloat = 4
     var compactDeckSectionSpacing: CGFloat = 12
     var denseDeckSectionSpacing: CGFloat = 8
     var progressFont: Font = .subheadline

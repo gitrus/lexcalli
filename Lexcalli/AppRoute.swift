@@ -9,6 +9,7 @@ enum AppRoute: Hashable, Codable {
     case word(Note.ID, deck: Deck.ID)
     case practice(deck: Deck.ID, name: String)
     case mixedPractice(deck: Deck.ID, name: String)
+    case mixPractice(PracticeMix.ID, name: String, mode: PracticeMode)
     case settings(SettingsPage)
 
     @ViewBuilder
@@ -19,6 +20,7 @@ enum AppRoute: Hashable, Codable {
         case .word(let id, let deckID): WordView(noteID: id, deckID: deckID)
         case .practice(let deckID, let name): PracticeSessionView(deckID: deckID, name: name)
         case .mixedPractice(let deckID, let name): PracticeSessionView(deckID: deckID, name: name, mode: .mixed)
+        case .mixPractice(let id, let name, let mode): PracticeSessionView(source: .mix(id), name: name, mode: mode)
         case .settings(.cards): CardSettingsView()
         case .settings(.appearance): AppearanceSettingsView()
         case .settings(.about): AboutView()

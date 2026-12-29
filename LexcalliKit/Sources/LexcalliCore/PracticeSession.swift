@@ -6,7 +6,12 @@ public enum PracticeMode: Int, Codable, Hashable, Sendable {
     case mixed = 1
 }
 
-/// A practice period on a deck. One left open by a terminated app is ended before the next opens.
+public enum PracticeSource: Codable, Hashable, Sendable {
+    case deck(Deck.ID)
+    case mix(PracticeMix.ID)
+}
+
+/// One practice period. A session left open by a terminated app ends before the next one opens.
 public struct PracticeSession: Identifiable, Hashable, Sendable {
     public enum Status: Int, Hashable, Sendable {
         case open = 0
@@ -14,7 +19,7 @@ public struct PracticeSession: Identifiable, Hashable, Sendable {
     }
 
     public let id: UUID
-    public let deckID: Deck.ID
+    public let source: PracticeSource
     public let mode: PracticeMode
     public let openedAt: Date
     public var endedAt: Date?
@@ -24,8 +29,14 @@ public struct PracticeSession: Identifiable, Hashable, Sendable {
     public init(
         id: UUID = UUID(), deckID: Deck.ID, mode: PracticeMode = .flashcards, openedAt: Date, endedAt: Date? = nil
     ) {
+        self.init(id: id, source: .deck(deckID), mode: mode, openedAt: openedAt, endedAt: endedAt)
+    }
+
+    public init(
+        id: UUID = UUID(), source: PracticeSource, mode: PracticeMode, openedAt: Date, endedAt: Date? = nil
+    ) {
         self.id = id
-        self.deckID = deckID
+        self.source = source
         self.mode = mode
         self.openedAt = Date(milliseconds: openedAt.milliseconds)
         self.endedAt = endedAt.map { Date(milliseconds: $0.milliseconds) }

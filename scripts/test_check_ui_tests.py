@@ -20,6 +20,7 @@ class UITestGateTests(unittest.TestCase):
     def test_journeys_are_required_and_cannot_be_skipped(self):
         journeys = {
             "StudyJourneyUITests/testFlashcardStudyUnlocksMixedAndSurvivesRelaunch()",
+            "StudyJourneyUITests/testCreatesRenamesAndReopensMix()",
             "MixedExerciseUITests/testWritingRetryRetainsFinalFeedbackAndSurvivesRelaunch()",
             "MixedExerciseUITests/testPickOneSelectionStaysPrivateAndRetryShowsWrongAnswerFeedback()",
             "MixedExerciseUITests/testInsufficientChoicesUseFlashcardFallback()",
