@@ -166,7 +166,8 @@ final class PracticeModel {
         failure = nil
         do {
             let report = try await library.reviews.endSession(sessionID, at: .now)
-            needsRepair += report.needsRecalculation + report.failedCards
+            var known = Set(needsRepair)
+            needsRepair += (report.needsRecalculation + report.failedCards).filter { known.insert($0).inserted }
             showEnded(at: .now)
         } catch {
             // Stays open; the next open recovers it.

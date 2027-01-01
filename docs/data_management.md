@@ -25,7 +25,7 @@ The guidance comes from Apple and SQLite documentation, Anki's importer, and art
 | User preferences | appearance, serif text, show transcription | `UserDefaults` through `@AppStorage`, keys in `PreferenceKey` | device, survives updates |
 | Learning content | decks, notes, cards; topics (planned) | database | user data, never lost silently |
 | Learning history | card review events; exercise review events | database, append-only | user data |
-| Scheduling state | per-card FSRS memory state, due date | database, derived from card events and, in the target design, graded exercise events | user data, **recomputable** |
+| Scheduling state | per-card FSRS memory state, due date | database, derived from card events and graded exercise events | user data, **recomputable** |
 | Media | images, audio | files in Application Support; the database stores references | user data |
 | Operations in flight | import staging, events not yet projected, future sync outbox | staging directory and database tables | until finished or recovered |
 | Re-creatable data | thumbnails, decoded waveforms | `Library/Caches` | may be purged by the system |
@@ -54,8 +54,6 @@ Every identifier needs a stated purpose. An entity doesn't get two ids "just in 
 
 User activity is collected in practice sessions and recorded as events. Scheduling state is calculated from those events, separately from recording them.
 
-**Target design (planned).** Exercise grades and the combined projector input below are agreed behaviour, not implemented yet. The two review logs remain separate.
-
 > One accepted answer = one durable event in its own log. Each event with a scheduling rating is applied to its target card exactly once.
 
 - **Recording a review appends one event.** The command validates the answer and inserts the event. That insert is the only write the study screen waits for; it doesn't compute FSRS or touch the card.
@@ -70,12 +68,12 @@ User activity is collected in practice sessions and recorded as events. Scheduli
   - *Repair survives relaunch.* `pendingRepairs` counts card events and graded exercise events from ended sessions or with no session against `checkpoint_count`. Ungraded events are excluded. Append-only events plus this count make repair derivable without an extra state table. Every `openSession`, fresh or retried, reports those cards again, and they stay out of every queue until Recalculate succeeds.
 - **The study queue is prepared once, when a session opens,** from up-to-date scheduling state, with one card per note. Answers don't reorder it; their effect appears when the session ends.
 - **The code:** the review store contract (domain `ReviewStore`), its GRDB implementation (store `DatabaseStore`), and the app's practice session model (model `PracticeModel`), which keeps an answer's event before awaiting so a retry resends the same key.
-- **Exercise review events are a separate log.** One confirmed Writing, Pick-one, or Match pairs attempt is one immutable event: a snapshot of what was shown and what the learner answered. It never writes a copy to `card_review_event`, which holds flashcard ratings and imported Anki history. Only the target card can receive a grade; distractors and companions never do (see [rating rules](learning_engine.md#exercise-grades-target-design)).
+- **Exercise review events are a separate log.** One confirmed Writing, Pick-one, or Match pairs attempt is one immutable event: a snapshot of what was shown and what the learner answered. It never writes a copy to `card_review_event`, which holds flashcard ratings and imported Anki history. Only the target card can receive a grade; distractors and companions never do (see [rating rules](learning_engine.md#exercise-grades)).
   - *Frozen grade.* Compute the grade once when recording the answer and store it with the event. `ExerciseGrade` allows Again, Hard, or Good, never Easy. Writing produces Good/Hard/Again, Pick-one Good/Again, and Match pairs no grade. Validate the grade against the attempt's grading rule only when recording, never on decode. Replay reads the stored grade, so later rule changes do not rewrite history or make old events unreadable.
   - *Idempotent, like card reviews.* Retrying a failed save resends the same event, idempotency key, and frozen grade. The same key with different content, including a different grade, is a conflict, never an overwrite. Recording waits only for the insert, not projection.
   - *Versioned snapshot.* The store keeps each attempt in versioned JSON (`ExerciseEventPayload`) and maps it to domain types like other records. Its field names are a stored contract: a row from a newer payload version, or one that can't be read, is reported as an error, not a crash. Frozen stored-format tests remain; adding the Match pairs attempt case left existing keys unchanged.
-  - *Schema v3, not payload v3.* An append-only migration adds nullable `grade INTEGER CHECK (grade IN (1,2,3))` to `exercise_event`, through the existing migrate-a-copy-then-swap path. Again/Hard/Good use 1/2/3. The grade lives in this column; payload `version` stays 1.
-  - *No backfill.* Every pre-v3 exercise row keeps `grade = NULL`, including old Writing and Pick-one attempts. Migration leaves existing projections unchanged. `NULL` means no scheduling observation, also for new Match pairs events; replay never infers a missing grade.
+  - *Schema v5, payload v1.* An append-only migration adds nullable `grade INTEGER CHECK (grade IN (1,2,3))` to `exercise_event`, through the existing migrate-a-copy-then-swap path. Again/Hard/Good use 1/2/3. The grade lives in this column; payload `version` stays 1.
+  - *No backfill.* Every pre-v5 exercise row keeps `grade = NULL`, including old Writing and Pick-one attempts. Migration leaves existing projections unchanged. `NULL` means no scheduling observation, also for new Match pairs events; replay never infers a missing grade.
 - **Session modes and availability.** Mixed eligibility comes from saved card history, not a preference or projected study count. It is one more column of the deck summaries query, so the deck list keeps a single observation; opening a Mixed session checks the same SQL rule. A retry belongs to the original mode and deck. Both logs still exclude answered notes from an open-session retry queue; the queue rule is unchanged. Projection and repair use card events plus graded exercise events, not ungraded attempts. Schema upgrades preserve old sessions as Flashcards through the existing snapshot/copy/swap guarantees.
 
 ### Import
@@ -135,7 +133,7 @@ Deleted content leaves a tombstone, which Anki calls a `grave`, so export and fu
 These are three different mechanisms; none replaces another:
 
 - **Device backup (iCloud or a computer).** It covers Application Support, including the database and media. Re-creatable files are excluded through `Library/Caches`.
-- **User-level export (planned).** A `.colpkg`- or `.apkg`-compatible export is the learner's own recovery path and portability guarantee. Export runs the projector first, so in the target design the exported scheduling state includes observations from both logs. Exporting exercise grades as Anki review history is out of scope.
+- **User-level export (planned).** A `.colpkg`- or `.apkg`-compatible export is the learner's own recovery path and portability guarantee. Export will run the projector first so the exported scheduling state includes observations from both logs. Exporting exercise grades as Anki review history is out of scope.
 - **Sync.** It is replication, not backup: it replicates deletions and corruptions too.
 
 For file protection, keep the system default (*complete until first user authentication*) for the database and media, so that future background work such as reminders or sync can open them. Stricter classes are unnecessary for this data.

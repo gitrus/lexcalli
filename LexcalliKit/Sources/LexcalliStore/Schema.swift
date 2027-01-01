@@ -29,6 +29,17 @@ extension DatabaseMigrator {
             }
         }
         migrator.registerMigration("v4-practice-mixes", foreignKeyChecks: .deferred, migrate: createPracticeMixes)
+        migrator.registerMigration("v5-exercise-grades") { db in
+            try db.alter(table: "exercise_event") { table in
+                table.add(column: "grade", .integer).check { [1, 2, 3].contains($0) }
+            }
+            try db.execute(
+                sql: """
+                    CREATE INDEX exercise_event_graded_card
+                    ON exercise_event(note_id, direction)
+                    WHERE grade IS NOT NULL
+                    """)
+        }
         return migrator
     }
 }

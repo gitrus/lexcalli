@@ -1,6 +1,6 @@
 import Foundation
 
-/// The exact prompt and response shown at confirmation; no writing grade is fabricated.
+/// The exact prompt and response shown at confirmation.
 public enum ExerciseAttempt: Hashable, Sendable {
     case writing(prompt: WritingPrompt, response: String)
     case pickOne(prompt: PickOnePrompt, selected: Note.ID)
@@ -19,6 +19,15 @@ public enum ExerciseAttempt: Hashable, Sendable {
         case .writing: .writing
         case .pickOne: .pickOne
         case .matchPairs: .matchPairs
+        }
+    }
+
+    public var grade: ExerciseGrade? {
+        switch self {
+        case .writing(let prompt, let response):
+            WritingExercise().grade(expected: prompt.expectedAnswer, response: response)
+        case .pickOne(let prompt, let selected): selected == prompt.cardID.noteID ? .good : .again
+        case .matchPairs: nil
         }
     }
 
@@ -51,24 +60,59 @@ public enum ExerciseAttempt: Hashable, Sendable {
     }
 }
 
-/// Separate from card review history: recording an attempt does not schedule a card.
+/// Stored in the exercise log; raw values match the corresponding FSRS ratings.
+public enum ExerciseGrade: Int, Hashable, Sendable {
+    case again = 1
+    case hard = 2
+    case good = 3
+
+    public var rating: Rating {
+        switch self {
+        case .again: .again
+        case .hard: .hard
+        case .good: .good
+        }
+    }
+}
+
+/// Separate from card review history. A frozen grade can contribute to scheduling after the save.
 public struct ExerciseEvent: Identifiable, Hashable, Sendable {
     public let idempotencyKey: UUID
     public let sessionID: PracticeSession.ID
     public let version: Int
     public let answeredAt: Date
     public let attempt: ExerciseAttempt
+    public let grade: ExerciseGrade?
 
     public var id: UUID { idempotencyKey }
 
+    public var schedulingObservation: SchedulingObservation? {
+        grade.map {
+            SchedulingObservation(
+                cardID: attempt.cardID, rating: $0.rating,
+                position: ReviewPosition(answeredAt: answeredAt, idempotencyKey: id))
+        }
+    }
+
     public init(
         idempotencyKey: UUID = UUID(), sessionID: PracticeSession.ID, answeredAt: Date, attempt: ExerciseAttempt
+    ) {
+        self.init(
+            idempotencyKey: idempotencyKey, sessionID: sessionID, answeredAt: answeredAt, attempt: attempt,
+            grade: attempt.grade)
+    }
+
+    /// Restore the grade from history without applying today's grading rule.
+    public init(
+        idempotencyKey: UUID, sessionID: PracticeSession.ID, answeredAt: Date, attempt: ExerciseAttempt,
+        grade: ExerciseGrade?
     ) {
         self.idempotencyKey = idempotencyKey
         self.sessionID = sessionID
         self.version = 1
         self.answeredAt = Date(milliseconds: answeredAt.milliseconds)
         self.attempt = attempt
+        self.grade = grade
     }
 
     /// Shared write-boundary validation. Snapshots need not equal content edited since prompt generation.
@@ -96,5 +140,6 @@ public struct ExerciseEvent: Identifiable, Hashable, Sendable {
                 prompt.accepts(pairing)
             else { throw ReviewStoreError.invalidExercise(id) }
         }
+        guard grade == attempt.grade else { throw ReviewStoreError.invalidExercise(id) }
     }
 }

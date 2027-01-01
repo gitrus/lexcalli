@@ -10,7 +10,7 @@ How a learner practices in the app: screens, controls, and feedback. Terms are d
 
 ## Answering
 
-- **Flashcard:** the learner reveals the answer with **Show Answer**, then rates it (Again, Hard, Good, Easy).
+- **Flashcard:** the learner reveals the answer with **Show Answer**, then chooses **Again**, **Hard**, or **Good**. Existing or imported Easy ratings still count as Easy in scheduling.
 - **Writing, Pick-one, and Match pairs:** confirmation locks input before saving. Feedback appears only after the save is acknowledged and remains until **Continue** or **Finish**, including on the last prompt.
 - **Haptics:** when feedback appears, two rising light taps mark a right answer and three even taps a wrong one, lighter than the system success and error haptics. Writing counts accent- and case-only differences as right; Match pairs is right only when every pair is. Flashcard ratings play none.
 - **A failed save** shows **Try Again**. It never advances to the next item or reveals the answer.
@@ -63,7 +63,7 @@ The learner connects every item in one column with its partner in the other ([ru
 
 - If the session ended before the last answer was saved, the summary says that answer was lost; earlier answers are kept.
 - A Mixed summary counts completed exercises separately from flashcards reviewed.
-- It explains that exercise-only work can leave notes due, since exercises don't affect scheduling yet ([relationship to FSRS](learning_engine.md#relationship-to-fsrs)).
+- It explains that Writing and Pick-one schedule only the card they assess. Match pairs does not change scheduling. A note can stay due if its other direction still needs practice ([relationship to FSRS](learning_engine.md#relationship-to-fsrs)).
 
 ## Open questions
 

@@ -166,6 +166,7 @@ struct PracticeMixTests {
     }
 
     @Test func freezesUnlockAndRejectsCrossDeckExerciseOptions() async throws {
+        // Given a Mix where only the Greek deck has a saved review
         let greek = deck("Greek")
         let french = deck("French")
         let store = try DatabaseStore.inMemory(decks: [greek, french], at: now)
@@ -173,11 +174,19 @@ struct PracticeMixTests {
         _ = try await store.record(review(warmup.queue[0], in: warmup))
         let mix = PracticeMix(name: "Languages", deckIDs: [greek.id, french.id])
         try await store.save(mix)
+
+        // When
         let opened = try await store.openMixSession(UUID(), mix: mix.id, mode: .mixed, at: now)
+
+        // Then
         #expect(opened.items.count == 10)
         #expect(opened.items.allSatisfy { $0.exercisesUnlocked == ($0.deckID == greek.id) })
+
+        // When
         let fromB = opened.items.filter { $0.deckID == french.id }
         _ = try await store.record(review(fromB[0].cardID, in: opened))
+
+        // Then the French deck is unlocked, but not for this round
         var summaries = store.deckSummaries().makeAsyncIterator()
         #expect(try await summaries.next()?.first { $0.id == french.id }?.hasCardReviews == true)
         let lockedNote = try #require(french.notes.first { $0.id == fromB[1].cardID.noteID })
@@ -186,6 +195,7 @@ struct PracticeMixTests {
             try await store.record(lockedExercise)
         }
 
+        // When Pick-one offers options from another deck, then the answer is rejected
         let target = try #require(opened.items.first { $0.deckID == greek.id })
         let note = try #require(greek.notes.first { $0.id == target.cardID.noteID })
         let mixedOptions = [note, french.notes[0], french.notes[1]].map {
@@ -197,10 +207,22 @@ struct PracticeMixTests {
             sessionID: opened.session.id, answeredAt: now, attempt: .pickOne(prompt: prompt, selected: note.id))
         await #expect(throws: ReviewStoreError.invalidExercise(invalid.id)) { try await store.record(invalid) }
 
+        // When
         let valid = try writing(note, in: opened)
-        #expect(try await store.record(valid) == .recorded)
-        #expect(try await store.exerciseEvents(in: opened.session.id) == [valid])
+        let saved = try await store.record(valid)
+        let history = try await store.exerciseEvents(in: opened.session.id)
         let next = try await store.openMixSession(UUID(), mix: mix.id, mode: .mixed, at: now)
+
+        // Then the answer schedules its card once, without a card log entry
+        let assessed = valid.attempt.cardID
+        #expect(saved == .recorded)
+        #expect(history == [valid])
+        #expect(next.recovered.projectedCards.contains(assessed))
+        #expect(!next.recovered.needsRepair)
+        #expect(try await store.projection(of: assessed)?.checkpoint?.eventCount == 1)
+        #expect(try await store.reviewEvents(of: assessed).isEmpty)
+
+        // Then
         #expect(next.items.contains { $0.deckID == french.id && $0.exercisesUnlocked })
     }
 

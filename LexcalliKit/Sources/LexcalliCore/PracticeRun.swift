@@ -36,11 +36,15 @@ public struct PracticeRun: Hashable, Sendable {
     public init<R: RandomNumberGenerator>(
         opened: OpenedSession, decks: [Deck.ID: Deck], engines: ExerciseEnginesByMode, using random: inout R
     ) throws {
+        let awaitingRepair = Set(opened.recovered.needsRecalculation + opened.recovered.failedCards)
         let items = try opened.items.map { item in
             guard let deck = decks[item.deckID], deck.notes.contains(where: { $0.id == item.cardID.noteID })
             else { throw ReviewStoreError.unknownCard(item.cardID) }
             let mode: PracticeMode = item.exercisesUnlocked ? opened.session.mode : .flashcards
-            let prompt = engines.engine(for: mode).generate(card: item.cardID, notes: deck.notes, using: &random)
+            let prompt = engines.engine(for: mode).generate(card: item.cardID, notes: deck.notes, using: &random) {
+                // Writing can assess the reverse card even when only the forward card is queued.
+                $0.kind != .writing || !awaitingRepair.contains($0.cardID)
+            }
             return PracticeItem(card: item.cardID, prompt: prompt)
         }
         try self.init(session: opened.session, items: items)

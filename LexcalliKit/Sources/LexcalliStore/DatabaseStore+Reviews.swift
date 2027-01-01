@@ -89,7 +89,7 @@ extension DatabaseStore {
                 throw ReviewStoreError.unknownCard(cardID)
             }
             let rebuilt = try projector.rebuild(
-                cardID: cardID, baseline: projection.baseline, events: try Self.fetchEvents(cardID, db))
+                cardID: cardID, baseline: projection.baseline, observations: try Self.fetchObservations(cardID, db))
             try Self.saveProjection(rebuilt, db)
             return rebuilt
         }
@@ -118,10 +118,13 @@ extension DatabaseStore {
             try advanceMixCursor(after: id, db)
         }
 
-        let cards = try CardReviewEventRecord.filter { $0.practiceSessionID == id }
-            .select(Card.ID.Columns.noteID, Card.ID.Columns.direction).distinct()
-            .asRequest(of: Row.self).fetchAll(db)
-            .map(Card.ID.init(row:)).sorted()
+        let cards = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT note_id, direction FROM card_review_event WHERE practice_session_id = ?
+                UNION SELECT note_id, direction FROM exercise_event WHERE practice_session_id = ? AND grade IS NOT NULL
+                """, arguments: [id, id]
+        ).map(Card.ID.init(row:)).sorted()
         report.merge(try project(cards, projector: projector, db))
         return report
     }
@@ -132,7 +135,7 @@ extension DatabaseStore {
         for cardID in cards {
             guard let projection = try fetchProjection(cardID, db) else { continue }
             do {
-                let projected = try projector.project(projection, events: try fetchEvents(cardID, db))
+                let projected = try projector.project(projection, observations: try fetchObservations(cardID, db))
                 if projected != projection {
                     try saveProjection(projected, db)
                     report.projectedCards.append(cardID)
@@ -151,8 +154,13 @@ extension DatabaseStore {
         try Row.fetchAll(
             db,
             sql: """
+                WITH rated AS (
+                    SELECT note_id, direction, practice_session_id FROM card_review_event
+                    UNION ALL
+                    SELECT note_id, direction, practice_session_id FROM exercise_event WHERE grade IS NOT NULL
+                )
                 SELECT e.note_id, e.direction
-                FROM card_review_event e
+                FROM rated e
                 JOIN card_scheduling s ON s.note_id = e.note_id AND s.direction = e.direction
                 LEFT JOIN practice_session p ON p.id = e.practice_session_id
                 WHERE e.practice_session_id IS NULL OR p.ended_at IS NOT NULL
@@ -220,6 +228,27 @@ extension DatabaseStore {
     static func fetchEvents(_ cardID: Card.ID, _ db: Database) throws -> [CardReviewEvent] {
         try CardReviewEventRecord.filter(cardID.filter).fetchAll(db)
             .map { try $0.event() }.sorted { $0.position < $1.position }
+    }
+
+    private static func fetchObservations(_ cardID: Card.ID, _ database: Database) throws -> [SchedulingObservation] {
+        let note = cardID.noteID
+        let direction = cardID.direction.rawValue
+        return try Row.fetchAll(
+            database,
+            sql: """
+                SELECT rating, answered_at, idempotency_key FROM card_review_event WHERE note_id = ? AND direction = ?
+                UNION ALL
+                SELECT grade, answered_at, idempotency_key FROM exercise_event
+                WHERE note_id = ? AND direction = ? AND grade IS NOT NULL
+                """, arguments: [note, direction, note, direction]
+        ).map { row in
+            guard let rating = Rating(rawValue: row["rating"]) else {
+                throw StoreError.corruptRow("scheduling observation")
+            }
+            let position = ReviewPosition(
+                answeredAt: Date(milliseconds: row["answered_at"]), idempotencyKey: row["idempotency_key"])
+            return SchedulingObservation(cardID: cardID, rating: rating, position: position)
+        }
     }
 
     static func fetchProjection(_ cardID: Card.ID, _ db: Database) throws -> CardProjection? {

@@ -49,6 +49,9 @@ final class StudyJourneyUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["butterfly"].exists)
         app.buttons["Show Answer"].tap()
         XCTAssertTrue(app.buttons["Good"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Again"].exists)
+        XCTAssertTrue(app.buttons["Hard"].exists)
+        XCTAssertFalse(app.buttons["Easy"].exists)
         attachScreenshot("Revealed card", app)
         app.buttons["Good"].tap()
 
@@ -57,9 +60,9 @@ final class StudyJourneyUITests: XCTestCase {
         let card = app.descendants(matching: .any)["flashCard"]
         XCTAssertTrue(card.label.contains("die Blume"), card.label)
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
-        XCTAssertTrue(app.buttons["Easy"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Good"].waitForExistence(timeout: 5))
         XCTAssertFalse(card.label.contains("die Blume"), card.label)
-        app.buttons["Easy"].tap()
+        app.buttons["Good"].tap()
         XCTAssertTrue(app.staticTexts["3 of 4"].waitForExistence(timeout: 10))
 
         // Finish leaves at once, and the saved review unlocks Mixed.

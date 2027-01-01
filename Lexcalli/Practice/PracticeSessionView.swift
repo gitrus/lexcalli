@@ -154,7 +154,7 @@ struct PracticeSessionView: View {
                 Text("Exercises completed: \(model.exercisesCompleted)")
                 Text("Flashcards reviewed: \(reviewed)")
                 if model.exercisesCompleted > 0 {
-                    Text("Exercises do not change scheduling yet. Some notes may still be due.")
+                    Text("Writing and Pick-one schedule the card they test. Match pairs does not change scheduling.")
                 }
             }
         } else {
@@ -253,7 +253,7 @@ private struct PracticeCardView: View {
     private var ratings: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: configuration.controlSpacing) {
-                ForEach(Rating.allCases, id: \.self, content: ratingButton)
+                ForEach([Rating.again, .hard, .good], id: \.self, content: ratingButton)
             }
             Grid(horizontalSpacing: configuration.controlSpacing, verticalSpacing: configuration.controlSpacing) {
                 GridRow {
@@ -262,7 +262,7 @@ private struct PracticeCardView: View {
                 }
                 GridRow {
                     ratingButton(.good)
-                    ratingButton(.easy)
+                        .gridCellColumns(2)
                 }
             }
         }
@@ -282,16 +282,17 @@ private struct PracticeCardView: View {
                 .frame(maxWidth: .infinity)
                 .foregroundStyle(rating.accentShare > 0.5 ? Color.white : Color.accentColor)
         }
-        // From white for Again to the accent for Easy.
+        // From white for Again to the accent for Good.
         .buttonStyle(.glass(.regular.tint(Color.white.mix(with: .accentColor, by: rating.accentShare))))
         .accessibilityHint(rating.hint)
     }
 }
 
 extension Rating {
-    /// 0 for Again through 1 for Easy.
+    /// 0 for Again through 1 for Good; Easy is not shown.
     var accentShare: Double {
-        Double(rawValue - Rating.again.rawValue) / Double(Rating.easy.rawValue - Rating.again.rawValue)
+        Double(min(rawValue, Rating.good.rawValue) - Rating.again.rawValue)
+            / Double(Rating.good.rawValue - Rating.again.rawValue)
     }
 
     var title: LocalizedStringKey {

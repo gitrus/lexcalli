@@ -30,6 +30,47 @@ public struct WritingExercise: Sendable {
     public func accepts(_ response: String) -> Bool {
         !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    func grade(expected: String, response: String) -> ExerciseGrade {
+        let expected = Self.normalize(expected)
+        let response = Self.normalize(response)
+        guard !expected.isEmpty, !response.isEmpty else { return .again }
+        if expected == response { return .good }
+        // Don't interpret slashes as alternative answers.
+        guard !expected.contains("/") else { return .again }
+
+        let locale = Locale(identifier: "en_US_POSIX")
+        let left = Array(expected.folding(options: .diacriticInsensitive, locale: locale))
+        let right = Array(response.folding(options: .diacriticInsensitive, locale: locale))
+        let limit = max(1, left.count / 5)
+        guard abs(left.count - right.count) <= limit else { return .again }
+        return Self.editDistance(left, right) <= limit ? .hard : .again
+    }
+
+    private static func normalize(_ text: String) -> String {
+        var normalized = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .precomposedStringWithCanonicalMapping
+            .folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+        while let last = normalized.last, last.isWhitespace || "!.?;,".contains(last) {
+            normalized.removeLast()
+        }
+        return normalized
+    }
+
+    private static func editDistance(_ expected: [Character], _ response: [Character]) -> Int {
+        var previous = Array(0...response.count)
+        var current = previous
+        for (row, left) in expected.enumerated() {
+            current[0] = row + 1
+            for (column, right) in response.enumerated() {
+                current[column + 1] = min(
+                    current[column] + 1, previous[column + 1] + 1,
+                    previous[column] + (left == right ? 0 : 1))
+            }
+            swap(&previous, &current)
+        }
+        return previous[response.count]
+    }
 }
 
 /// An aligned comparison, not a correctness grade. Only leading/trailing whitespace is ignored;

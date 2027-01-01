@@ -34,7 +34,7 @@ final class ReferenceStore: TestableStore {
         return try state.withLock { state in
             guard state.events[event.id] == nil else { throw ReviewStoreError.idempotencyConflict(event.id) }
             if let saved = state.exerciseEvents[event.id] {
-                guard try ExerciseEventPayload(saved).encoded() == payload else {
+                guard try ExerciseEventPayload(saved).encoded() == payload, saved.grade == event.grade else {
                     throw ReviewStoreError.idempotencyConflict(event.id)
                 }
                 return .alreadyRecorded
@@ -151,7 +151,7 @@ final class ReferenceStore: TestableStore {
         try state.withLock { state throws(any Error) in
             guard let projection = state.projections[cardID] else { throw ReviewStoreError.unknownCard(cardID) }
             let rebuilt = try projector.rebuild(
-                cardID: cardID, baseline: projection.baseline, events: state.events(of: cardID))
+                cardID: cardID, baseline: projection.baseline, observations: state.observations(of: cardID))
             state.projections[cardID] = rebuilt
             state.notifyObservers()
             return rebuilt
@@ -233,6 +233,11 @@ private struct State: Sendable {
         eventKeys[cardID, default: []].compactMap { events[$0] }
     }
 
+    func observations(of cardID: Card.ID) -> [SchedulingObservation] {
+        events(of: cardID).map(SchedulingObservation.init)
+            + exerciseEvents.values.filter { $0.attempt.cardID == cardID }.compactMap(\.schedulingObservation)
+    }
+
     func hasCardReviews(deck: Deck.ID) -> Bool {
         events.values.contains { event in
             if let session = event.sessionID { return sessions[session]?.source == .deck(deck) }
@@ -241,12 +246,14 @@ private struct State: Sendable {
     }
 
     var pendingRepairs: [Card.ID] {
-        eventKeys.keys.filter { card in
-            let endedCount = events(of: card).count { event in
-                event.sessionID.map { sessions[$0]?.status == .ended } ?? true
-            }
-            return endedCount > (projections[card]?.checkpoint?.eventCount ?? 0)
-        }.sorted()
+        var counts: [Card.ID: Int] = [:]
+        for event in events.values where event.sessionID.map({ sessions[$0]?.status == .ended }) ?? true {
+            counts[event.cardID, default: 0] += 1
+        }
+        for event in exerciseEvents.values where event.grade != nil && sessions[event.sessionID]?.status == .ended {
+            counts[event.attempt.cardID, default: 0] += 1
+        }
+        return counts.keys.filter { counts[$0, default: 0] > (projections[$0]?.checkpoint?.eventCount ?? 0) }.sorted()
     }
 
     func queue(for session: PracticeSession, deck deckID: Deck.ID, at date: Date) -> [Card.ID] {
@@ -269,11 +276,12 @@ private struct State: Sendable {
             sessions[id]?.endedAt = Date(milliseconds: date.milliseconds)
             report.endedSessions.append(id)
         }
-        let cards = Set(events.values.filter { $0.sessionID == id }.map(\.cardID)).sorted()
-        for cardID in cards {
+        let cards = Set(events.values.filter { $0.sessionID == id }.map(\.cardID))
+            .union(exerciseEvents.values.filter { $0.sessionID == id && $0.grade != nil }.map(\.attempt.cardID))
+        for cardID in cards.sorted() {
             guard let projection = projections[cardID] else { continue }
             do {
-                let projected = try projector.project(projection, events: events(of: cardID))
+                let projected = try projector.project(projection, observations: observations(of: cardID))
                 if projected != projection {
                     projections[cardID] = projected
                     report.projectedCards.append(cardID)
