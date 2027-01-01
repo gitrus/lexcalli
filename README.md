@@ -5,6 +5,8 @@
 
 An Anki-inspired language-learning app for mastering vocabulary, collocations, and expressions through spaced repetition, active recall, and interactive exercises.
 
+[Visit the Lexcalli website](https://lexcalli.gitrus.dev/)
+
 ## What works today
 
 - **Decks:** starter lessons on first launch, browsable word lists with audio, transcription, and images, and text-only import of `.apkg` decks from Files.

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// App version and credits for the work Lexcalli builds on.
+/// App version, website, and credits for the work Lexcalli builds on.
 struct AboutView: View {
     @State private var shownLicense: ThirdPartyLibrary?
 
@@ -18,6 +18,9 @@ struct AboutView: View {
                 LabeledContent("Version", value: version)
             }
             .listRowBackground(Color.paper)
+
+            Link("Lexcalli Website", destination: URL(string: "https://lexcalli.gitrus.dev/")!)
+                .listRowBackground(Color.paper)
 
             Section("Libraries") {
                 ForEach(ThirdPartyLibrary.all) { library in
