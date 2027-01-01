@@ -19,6 +19,7 @@ struct ExerciseDurabilityTests {
     var url: URL { directory.url.appending(path: "Lexcalli.sqlite") }
 
     @Test func realV1MigrationPreservesContentHistorySchedulingAndBackup() async throws {
+        // Given a v1 library with one projected review
         let original = try DatabaseStore.open(at: url, migrator: .v1Fixture)
         try await original.save(deck, at: now)
         let session = UUID()
@@ -36,7 +37,10 @@ struct ExerciseDurabilityTests {
         let projection = try await original.projection(of: card)
         try original.close()
 
+        // When
         let upgraded = try DatabaseStore.open(at: url)
+
+        // Then
         var content = upgraded.deck(deck.id).makeAsyncIterator()
         #expect(try await content.next() == deck)
         #expect(try await upgraded.reviewEvents(of: card) == [event])
@@ -44,8 +48,12 @@ struct ExerciseDurabilityTests {
         #expect(try await upgraded.session(session)?.mode == .flashcards)
         var summaries = upgraded.deckSummaries().makeAsyncIterator()
         #expect(try await summaries.next()?.first { $0.id == deck.id }?.hasCardReviews == true)
+
+        // Then the review unlocks Mixed
         let mixed = try await upgraded.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
         #expect(mixed.session.mode == .mixed)
+
+        // Then the snapshot still has the v1 schema and history
         let backup = try DatabaseQueue(path: DatabaseStore.snapshotURL(for: url).path())
         #expect(try await backup.read { try $0.tableExists("exercise_event") } == false)
         #expect(
@@ -78,7 +86,30 @@ struct ExerciseDurabilityTests {
         }
     }
 
+    @Test func gradeMigrationIndexesSchedulingLookup() async throws {
+        // Given a v4 library
+        let original = try DatabaseQueue(path: url.path(), configuration: DatabaseStore.configuration)
+        try DatabaseMigrator.lexcalli.migrate(original, upTo: "v4-practice-mixes")
+        try original.close()
+
+        // When
+        let upgraded = try DatabaseStore.open(at: url)
+
+        // Then
+        try await upgraded.writer.read { db in
+            let plan = try Row.fetchAll(
+                db,
+                sql: """
+                    EXPLAIN QUERY PLAN SELECT grade, answered_at, idempotency_key FROM exercise_event
+                    WHERE note_id = ? AND direction = ? AND grade IS NOT NULL
+                    """, arguments: [UUID(), 0])
+            #expect(plan.contains { ($0["detail"] as String).contains("USING INDEX exercise_event_graded_card") })
+        }
+        try upgraded.close()
+    }
+
     @Test func failedGradeMigrationLeavesV4AndSnapshotUntouched() async throws {
+        // Given a v4 library whose upgrade to v5 will fail
         let session = UUID()
         let prompt = try #require(WritingExercise().prompt(for: deck.notes[0]))
         let payload = try ExerciseEventPayload(
@@ -111,12 +142,15 @@ struct ExerciseDurabilityTests {
         let before = try await original.read(Self.contents)
         try original.close()
 
+        // When / Then
         #expect {
             try DatabaseStore.open(at: url)
         } throws: { error in
             guard case StoreOpenError.migrationFailed(let snapshot, _) = error else { return false }
             return snapshot == DatabaseStore.snapshotURL(for: url)
         }
+
+        // Then every row is unchanged in the library and the snapshot
         #expect(before["exercise_event"]?.count == 1)
         #expect(before["grdb_migrations"]?.count == 4)
         for file in [url, DatabaseStore.snapshotURL(for: url)] {
@@ -127,6 +161,7 @@ struct ExerciseDurabilityTests {
     }
 
     @Test func unreadablePayloadDoesNotBlockScheduling() async throws {
+        // Given a saved Writing answer whose payload became unreadable
         let store = try DatabaseStore.open(at: url)
         try await store.save(deck, at: now)
         let first = try await store.openSession(UUID(), deck: deck.id, at: now)
@@ -140,13 +175,18 @@ struct ExerciseDurabilityTests {
         try await store.writer.write { try $0.execute(sql: "UPDATE exercise_event SET payload = x'00'") }
         try store.close()
 
+        // When
         let reopened = try DatabaseStore.open(at: url)
         let recovery = try await reopened.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
+
+        // Then the answer is still scheduled once
         #expect(recovery.recovered.projectedCards == [prompt.cardID])
         #expect(!recovery.recovered.needsRepair)
         let projected = try #require(try await reopened.projection(of: prompt.cardID))
         #expect(projected.checkpoint?.eventCount == 1)
         #expect(try await reopened.recalculate(prompt.cardID) == projected)
+
+        // Then
         await #expect(throws: StoreError.corruptRow("exercise_event")) {
             _ = try await reopened.exerciseEvents(in: mixed.session.id)
         }
@@ -154,6 +194,7 @@ struct ExerciseDurabilityTests {
     }
 
     @Test func exerciseSnapshotsAndGradesSurviveRecovery() async throws {
+        // Given a Mixed session left open with a Writing and a Pick-one answer
         let store = try DatabaseStore.open(at: url)
         try await store.save(deck, at: now)
         let first = try await store.openSession(UUID(), deck: deck.id, at: now)
@@ -179,22 +220,35 @@ struct ExerciseDurabilityTests {
             sessionID: mixed.session.id, answeredAt: now.addingTimeInterval(2),
             attempt: .pickOne(prompt: choice, selected: deck.notes[0].id))
         _ = try await store.record(choiceEvent)
+
+        // Given the note was edited afterwards
         var changed = deck
         changed.notes[0].term = "edited after confirmation"
         try await store.save(changed, at: now)
         try store.close()
 
+        // When
         let reopened = try DatabaseStore.open(at: url)
+
+        // Then
         #expect(try await reopened.exerciseEvents(in: mixed.session.id) == [event, choiceEvent])
         var summaries = reopened.deckSummaries().makeAsyncIterator()
         #expect(try await summaries.next()?.first { $0.id == deck.id }?.hasCardReviews == true)
+
+        // When
         let recovery = try await reopened.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
+
+        // Then
         #expect(recovery.recovered.endedSessions == [mixed.session.id])
         let assessed = [event.attempt.cardID, choiceEvent.attempt.cardID]
         #expect(Set(recovery.recovered.projectedCards) == Set(assessed))
         #expect(!recovery.recovered.needsRepair)
+
+        // Then saving or ending again adds nothing
         #expect(try await reopened.record(event) == .alreadyRecorded)
         #expect(try await reopened.endSession(mixed.session.id, at: now).projectedCards.isEmpty)
+
+        // Then
         for card in deck.notes.flatMap(\.cards) {
             let projected = try #require(try await reopened.projection(of: card.id))
             if assessed.contains(card.id) {

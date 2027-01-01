@@ -58,8 +58,13 @@ struct ExerciseEventPayloadTests {
     }
 
     @Test func historicalGradeDoesNotGetRecomputed() throws {
+        // Given a stored answer that today's rule grades differently
         let data = Data(Self.frozenWriting.utf8)
+
+        // When
         let decoded = try ExerciseEventPayload.event(from: data, grade: .good)
+
+        // Then the stored grade wins and the payload is unchanged
         #expect(decoded.attempt.grade == .hard)
         #expect(decoded.grade == .good)
         #expect(decoded.schedulingObservation?.rating == .good)

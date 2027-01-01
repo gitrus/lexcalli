@@ -136,9 +136,15 @@ public struct ExerciseEngine: Sendable {
     public func generate<R: RandomNumberGenerator>(
         card: Card.ID, notes: [Note], using random: inout R
     ) -> ExercisePrompt {
+        generate(card: card, notes: notes, using: &random) { _ in true }
+    }
+
+    func generate<R: RandomNumberGenerator>(
+        card: Card.ID, notes: [Note], using random: inout R, isEligible: (ExercisePrompt) -> Bool
+    ) -> ExercisePrompt {
         let eligible = strategies.compactMap { strategy in
             guard let prompt = strategy.generate(card: card, notes: notes, using: &random),
-                prompt.kind == strategy.kind, prompt.cardID.noteID == card.noteID
+                prompt.kind == strategy.kind, prompt.cardID.noteID == card.noteID, isEligible(prompt)
             else { return nil as ExercisePrompt? }
             return prompt
         }

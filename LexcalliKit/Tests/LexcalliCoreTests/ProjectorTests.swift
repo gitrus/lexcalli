@@ -29,14 +29,18 @@ struct ProjectorTests {
     }
 
     @Test func incrementalApplicationEqualsRebuild() throws {
+        // Given a full rebuild of the history
         let events = history
         let rebuilt = try projector.rebuild(cardID: cardID, baseline: .new(due: start), observations: events)
 
+        // When / Then
         for split in 0...events.count {
             let first = try projector.project(new, observations: Array(events.prefix(split)))
             let second = try projector.project(first, observations: events.shuffled())
             #expect(second == rebuilt, "split at \(split)")
         }
+
+        // Then
         #expect(rebuilt.scheduling.reps == events.count)
         #expect(rebuilt.scheduling.lapses >= 1)
         #expect(
@@ -45,46 +49,60 @@ struct ProjectorTests {
     }
 
     @Test func eventIsNeverAppliedTwice() throws {
+        // Given a projected history
         let events = history
         let once = try projector.project(new, observations: events)
+
+        // When
         let again = try projector.project(once, observations: events)
 
+        // Then
         #expect(again == once)
     }
 
     @Test func detectsEventEarlierThanCheckpoint() throws {
+        // Given a projection missing the first answer
         let events = history
         let projected = try projector.project(new, observations: Array(events[1...]))
-        // Answered before the checkpoint but delivered later, as import or sync could.
+
+        // When an earlier answer is delivered late, as import or sync could, then it is reported
         #expect(throws: ProjectionError.outOfOrder(cardID)) {
             try projector.project(projected, observations: events)
         }
 
+        // When
         let recalculated = try projector.rebuild(cardID: cardID, baseline: projected.baseline, observations: events)
         let rebuilt = try projector.rebuild(cardID: cardID, baseline: .new(due: start), observations: events)
+
+        // Then
         #expect(recalculated == rebuilt)
     }
 
     @Test func detectsMissingEventBeforeCheckpoint() throws {
+        // Given a projected history
         let events = history
         let projected = try projector.project(new, observations: events)
 
+        // When / Then
         #expect(throws: ProjectionError.outOfOrder(cardID)) {
             try projector.project(projected, observations: Array(events.dropFirst()))
         }
     }
 
     @Test func rejectsEventOfAnotherCard() throws {
+        // Given a review of the note's other direction
         let other = CardReviewEvent(
             sessionID: nil, cardID: Card.ID(noteID: cardID.noteID, direction: .reverse), rating: .good,
             answeredAt: start)
 
+        // When / Then
         #expect(throws: ProjectionError.foreignEvent(other.idempotencyKey, expected: cardID)) {
             try projector.project(new, observations: [SchedulingObservation(other)])
         }
     }
 
     @Test func baselineCoversImportedEvents() throws {
+        // Given a baseline that already covers imported reviews
         let events = history
         let imported = Array(events.prefix(5))
         let importedState = try projector.project(new, observations: imported).scheduling
@@ -95,23 +113,29 @@ struct ProjectorTests {
         )
         let start = CardProjection(cardID: cardID, baseline: baseline)
 
+        // When
         let incremental = try projector.project(start, observations: events)
         let rebuilt = try projector.rebuild(cardID: cardID, baseline: baseline, observations: events)
 
+        // Then only the later reviews are applied
         #expect(incremental == rebuilt)
         #expect(incremental.scheduling.reps == events.count)
         #expect(try projector.project(start, observations: imported) == start)
     }
 
     @Test func orderTiesBreakByIdempotencyKey() throws {
+        // Given two answers in the same millisecond
         let time = start.addingTimeInterval(60)
         let a = CardReviewEvent(sessionID: nil, cardID: cardID, rating: .again, answeredAt: time)
         let b = CardReviewEvent(sessionID: nil, cardID: cardID, rating: .easy, answeredAt: time)
         let observations = [a, b].map(SchedulingObservation.init)
 
-        #expect(
-            try projector.project(new, observations: observations)
-                == (try projector.project(new, observations: observations.reversed())))
+        // When
+        let arrived = try projector.project(new, observations: observations)
+        let reversed = try projector.project(new, observations: observations.reversed())
+
+        // Then
+        #expect(arrived == reversed)
     }
 
     @Test func eventTimesKeepWholeMilliseconds() {
@@ -123,9 +147,13 @@ struct ProjectorTests {
     }
 
     @Test func goodMovesNewCardIntoTheFuture() throws {
+        // Given a Good review
         let event = CardReviewEvent(sessionID: nil, cardID: cardID, rating: .good, answeredAt: start)
+
+        // When
         let projected = try projector.project(new, observations: [SchedulingObservation(event)])
 
+        // Then
         #expect(projected.scheduling.state != .new)
         #expect(projected.scheduling.due > start)
         #expect(projected.scheduling.lastReview == start)

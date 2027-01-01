@@ -8,6 +8,7 @@ import Testing
 struct PracticeMixMigrationTests {
     @Test(arguments: ["v3-deck-archive", "v4-practice-mixes"])
     func upgradesWithAnOpenSessionBothLogsAndImportedHistory(_ schema: String) async throws {
+        // Given an older library with an ended session, an open one, imported history and an ungraded exercise
         let directory = try TemporaryDirectory()
         let url = directory.url.appending(path: "Lexcalli.sqlite")
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -58,7 +59,10 @@ struct PracticeMixMigrationTests {
         if schema == "v4-practice-mixes" { try DatabaseMigrator.lexcalli.migrate(previous, upTo: schema) }
         try previous.close()
 
+        // When
         let upgraded = try DatabaseStore.open(at: url)
+
+        // Then sessions, both logs and scheduling are kept, and the exercise stays ungraded
         try await upgraded.writer.read { database in try database.checkForeignKeys() }
         #expect(try await upgraded.session(endedID)?.source == .deck(deck.id))
         #expect(try await upgraded.session(openID)?.status == .open)
@@ -72,14 +76,21 @@ struct PracticeMixMigrationTests {
             #expect((row["grade"] as Int?) == nil)
         }
         #expect(try await upgraded.projection(of: first) == projection)
+
+        // When
         let oldEasyProjection = try await upgraded.projection(of: imported.cardID)
         let newSession = try await upgraded.openSession(UUID(), deck: deck.id, mode: .mixed, at: now)
+
+        // Then the open session's card review is scheduled, but not its exercise
         #expect(newSession.recovered.endedSessions == [openID])
         #expect(newSession.recovered.projectedCards == [second])
         #expect(!newSession.recovered.needsRepair)
+
+        // Then an old Easy review still replays as Easy
         #expect(try await upgraded.recalculate(imported.cardID) == oldEasyProjection)
         try upgraded.close()
 
+        // Then the snapshot keeps the older schema
         let snapshot = try DatabaseQueue(path: DatabaseStore.snapshotURL(for: url).path())
         try await snapshot.read { db in
             let exerciseColumns = try db.columns(in: "exercise_event")
