@@ -1,6 +1,6 @@
 # Docs
 
-This directory contains decisions and notes related to the project.
+This directory contains decisions and notes related to the project. For an overview of the app, visit the [Lexcalli website](https://lexcalli.gitrus.dev/).
 
 ## Contents
 
